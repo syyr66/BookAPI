@@ -1,0 +1,2 @@
+-r base.txt
+# Production server / database drivers are added in Phase 10 (gunicorn, psycopg, whitenoise)
