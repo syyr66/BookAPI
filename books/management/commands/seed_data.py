@@ -1,14 +1,17 @@
+import random
+
+import factory
 from django.conf import settings
 from django.core.management.base import BaseCommand, CommandError
 from django.db import transaction
 from django.db.utils import IntegrityError
-import factory
 from factory.random import reseed_random
-import random
-from books.factories import GenreFactory, BookFactory, ReviewFactory
-from books.models import Review, Book, Genre
+
+from books.factories import BookFactory, GenreFactory, ReviewFactory
+from books.models import Book, Genre, Review
 from users.factories import UserFactory
-from users.models import User, AuthorProfile
+from users.models import AuthorProfile, User
+
 
 class Command(BaseCommand):
     help = "Seed test data (dev only). By default creating: 20 authors, " \

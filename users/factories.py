@@ -1,8 +1,10 @@
-from django.contrib.auth.hashers import make_password
-import factory
 from itertools import count
+
+import factory
+from django.contrib.auth.hashers import make_password
 from factory.django import DjangoModelFactory
-from users.models import User, AuthorProfile
+
+from users.models import AuthorProfile, User
 
 PASSWORD_HASH = make_password("qwerty123")
 
