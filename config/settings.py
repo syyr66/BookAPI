@@ -51,6 +51,19 @@ MIDDLEWARE = [
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
 
+
+# Profiling (django-silk) — development only.
+# silk is installed from requirements/dev.txt only, so it must never load in production.
+# It records full request bodies (including passwords), hence staff-only access.
+ENABLE_SILK = DEBUG and env.bool("ENABLE_SILK", default=False)
+
+if ENABLE_SILK:
+    INSTALLED_APPS += ["silk"]
+    MIDDLEWARE.insert(0, "silk.middleware.SilkyMiddleware")
+    SILKY_AUTHENTICATION = True  # must be logged in
+    SILKY_AUTHORISATION = True   # must be staff
+    LOGIN_URL = "admin:login"    # where silk redirects anonymous users
+
 ROOT_URLCONF = 'config.urls'
 
 TEMPLATES = [
