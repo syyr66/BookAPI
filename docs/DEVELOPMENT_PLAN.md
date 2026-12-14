@@ -25,10 +25,12 @@ bookapi/
 │   ├── urls.py                 # /admin/, /api/v1/, /api/schema/, /api/docs/
 │   └── wsgi.py / asgi.py
 ├── users/                      # User, AuthorProfile, registration, JWT, /me
-│   ├── models.py serializers.py views.py urls.py permissions.py admin.py
+│   ├── models.py serializers.py views.py urls.py permissions.py admin.py factories.py
 ├── books/                      # Book, Genre, Review, catalogue endpoints
 │   ├── models.py validators.py serializers.py views.py urls.py
-│   ├── filters.py permissions.py admin.py signals.py
+│   ├── filters.py permissions.py admin.py signals.py factories.py
+│   ├── demo_data/seed_catalogue.json   # public-domain classics with blurbs, for seed_data
+│   └── management/commands/seed_data.py
 ├── discovery/                  # semantic search + recommendations (services, no models)
 │   ├── embeddings.py           # EmbeddingProvider interface: Voyage / local / fake
 │   ├── llm.py                  # thin Anthropic client wrapper (timeouts, structured output)
@@ -40,7 +42,7 @@ bookapi/
 │   ├── exceptions.py           # custom exception handler + domain exceptions
 │   ├── pagination.py
 │   └── permissions.py          # generic permissions (IsAdminOrReadOnly, IsOwnerOrReadOnly)
-├── tests/                      # pytest: conftest.py, factories.py, users/, books/, discovery/, core/
+├── tests/                      # pytest: conftest.py, users/, books/, discovery/, core/
 ├── requirements/ base.txt · dev.txt · prod.txt
 ├── Dockerfile · docker-compose.yml · .env.example · pytest.ini · pyproject.toml (ruff)
 └── .github/workflows/ci.yml
@@ -89,6 +91,7 @@ bookapi/
 6. **Reset migrations.** Delete `db.sqlite3` and `books/migrations/000*.py`, then run `makemigrations users books` and `migrate` against Postgres. A custom user model must be in the very first migration; that's why the reset is needed.
 7. Register all models in the admin (`list_display`, `search_fields`, `list_filter`). Use `UserAdmin` for `User`. Create a superuser.
 8. Use `/api/v1/` as the URL prefix and include `users.urls` and `books.urls` under it.
+9. Dev tooling: ruff (config in `pyproject.toml`) with a local pre-commit hook, and **django-silk** for profiling requests and SQL. Silk is installed only from `requirements/dev.txt` and loads only when `DEBUG=True` and `ENABLE_SILK=True`. It is never loaded under pytest, because it writes its own rows on every request and would break query-count tests. Access is staff-only, since silk stores full request bodies, passwords included. It moves into `settings/dev.py` when the settings are split in Phase 12.
 
 ✅ Done when: `python manage.py check` is clean, the admin works on Postgres, and `GET /api/v1/books/` returns `[]`.
 
@@ -98,9 +101,11 @@ bookapi/
 - **Review.rating:** consider `PositiveSmallIntegerField` with 1–5 validators instead of `Decimal(3,2)` (a simpler UX). Either works. Keep a DB `CheckConstraint` for the range alongside the existing `UniqueConstraint`.
 - Add a DB `CheckConstraint(price >= 0)` on Book. Validators alone don't protect the DB.
 - Add `Meta.ordering` to Review (`-created_at`). Add `db_index` on `Book.title`. Remove the unused `ValidationError` import.
-- Write a `seed_data` management command (with factory_boy or Faker): ~20 authors, ~10 genres, ~200 books and reviews. You'll need it to see filtering and pagination working.
-  - **Descriptions must be realistic.** Lorem ipsum blurbs make semantic search look broken. Use a hand-written JSON fixture of real-looking blurbs (or public-domain books' summaries) for at least ~50 books spread across genres, so queries like "cozy mystery in a small village" have something to find.
-  - Seed reviews so that some users have clear tastes (e.g. a user who rates fantasy 5 and romance 1). You'll need them to check that recommendations make sense.
+- Write a `seed_data` management command. You'll need it to see filtering, pagination, semantic search and recommendations working.
+  - **Descriptions must be realistic.** Lorem ipsum blurbs make semantic search look broken. The catalogue comes from a hand-written JSON fixture, `books/demo_data/seed_catalogue.json`: ~77 public-domain classics by ~60 authors across 10 genres, each with its own blurb, so queries like "cozy mystery in a small village" have something to find. There are no Faker filler books, because their blurbs would pollute search results.
+  - Seed reviews so that some users have clear tastes (e.g. `fantasy_fan` rates fantasy 4–5 and romance 1–2). You'll need them to check that recommendations make sense. About 40 casual readers add random reviews around a per-book quality, so top-rated lists look plausible.
+  - It writes rows with the ORM, not factory_boy, so it needs no dev dependencies and can run in production.
+  - **Safe on a demo deployment.** Seeded users have unusable passwords. With `DEBUG=False` the command requires `--allow-prod`. Seeded rows are recognised by the users' `@seed.example.com` email domain, so `--clear` (re-seed) and `--clear-only` never touch real accounts or their books. Clear and seed run in one transaction, and `--seed N` makes the data reproducible.
 
 ## Phase 2 — Serializers & custom validation (ModelSerializer)
 `books/serializers.py`:
@@ -241,7 +246,7 @@ bookapi/
 
 ## Phase 10 — Testing with pytest (do it alongside each phase, not only at the end)
 - `pytest.ini`: `DJANGO_SETTINGS_MODULE=config.settings.test`, `addopts = --reuse-db -q --cov --cov-report=term-missing`. The test settings use a fast password hasher, `EMBEDDING_PROVIDER="fake"`, a local-memory cache and **no real API keys**. Tests run against Postgres with pgvector, never SQLite.
-- `tests/factories.py`: factory_boy factories for `UserFactory`, `AuthorUserFactory`, `AuthorProfileFactory`, `GenreFactory`, `BookFactory` (with a valid generated ISBN-13, a description and a fake embedding) and `ReviewFactory`.
+- Factories live next to their models, in `users/factories.py` (`UserFactory` with an `author` trait, `AuthorProfileFactory`) and `books/factories.py` (`GenreFactory`, `BookFactory` with a valid generated ISBN-13, a description and a fake embedding, and `ReviewFactory`). They are test-only (factory-boy is a dev dependency), and generated users have unusable passwords.
 - `tests/conftest.py` fixtures: `api_client`, `user`, `author_user`, `admin_user`, `auth_client(user)` (use `force_authenticate` or a real JWT), `book`, `books_batch`, `fake_embeddings`, and `mock_claude` (patches `discovery.llm` to return a canned response; also has variants that raise a timeout or return invalid JSON).
 - Test suites (use `@pytest.mark.parametrize` heavily):
   - **Validators/models:** ISBN checksum, future pub_date, price/rating constraints, `is_author`, `__str__`, `embedding_text()`.
@@ -263,7 +268,7 @@ bookapi/
 
 ## Phase 12 — Production readiness
 - **Settings split:**
-  - `base`/`dev`/`prod`/`test`.
+  - `base`/`dev`/`prod`/`test`. django-silk moves into `dev`.
   - `prod` sets: `DEBUG=False`, `ALLOWED_HOSTS`/`CSRF_TRUSTED_ORIGINS` from env, `SECURE_SSL_REDIRECT`, HSTS, secure cookies, `SECURE_PROXY_SSL_HEADER`, JSON-only renderer (no browsable API), and Session auth removed.
 - **PostgreSQL + pgvector** via `DATABASE_URL` (psycopg). The managed database must support the `vector` extension (check your host before choosing it). Run the test suite against the `pgvector/pgvector:pg16` image in CI too.
 - **Redis** for the cache (recommendations, query embeddings) and throttling, via `django-redis` and `REDIS_URL`.
@@ -278,7 +283,7 @@ bookapi/
   - An entrypoint that runs `migrate`.
 - **Quality gates:** ruff (lint + format), a pre-commit hook, and `python manage.py check --deploy` with no warnings.
 - **CI (GitHub Actions):** on push/PR, run ruff, then pytest with coverage against a `pgvector/pgvector:pg16` service, then the Docker build. CI uses the fake embedding provider and mocked Claude, so it needs no API keys. Optionally add a separate manual-trigger workflow with real keys from GitHub secrets for a smoke test.
-- **Deploy:** Render, Railway or Fly.io with managed Postgres (with pgvector) and Redis. Set the env vars, run migrations on release, create a superuser, and run `seed_data` + `reembed_books` once. Smoke-test with the docs UI.
+- **Deploy:** Render, Railway or Fly.io with managed Postgres (with pgvector) and Redis. Set the env vars, run migrations on release, create a superuser, and run `seed_data --allow-prod` + `reembed_books` once to fill the demo catalogue (`seed_data --clear-only --allow-prod` removes it again). Smoke-test with the docs UI.
 
 ## Phase 13 — Stretch goals (optional, after production)
 - Move re-embedding and recommendation pre-computation to Celery tasks (with Redis as the broker), and add an email confirmation on registration.
@@ -294,7 +299,7 @@ bookapi/
 
 ## Suggested order & milestones (one commit/PR per bullet)
 1. Phase 0 → foundations fixed (git, deps, custom user, Postgres + pgvector, fresh migrations, admin)
-2. Phase 10 setup (pytest + factories) → start TDD from here on
+2. Phase 10 setup (pytest, test settings, conftest) → start TDD from here on
 3. Phase 1 + 2 → models refined (incl. `description`), serializers and validation, with tests
 4. Phase 3 → viewsets, routes and actions, with tests
 5. Phase 4 + 5 → auth and permissions, with the permission-matrix tests
