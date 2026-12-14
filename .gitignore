@@ -18,3 +18,6 @@ htmlcov/
 .idea/
 .vscode/
 .DS_Store
+
+# Tooling
+.ruff_cache/

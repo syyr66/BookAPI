@@ -1,0 +1,9 @@
+[tool.ruff]
+target-version = "py314"
+line-length = 120
+# Generated code: never lint or reformat migrations.
+extend-exclude = ["*/migrations/*"]
+
+[tool.ruff.lint]
+# E/F: pycodestyle + pyflakes, I: isort, B: bugbear, UP: pyupgrade, DJ: flake8-django
+select = ["E", "F", "I", "B", "UP", "DJ"]
