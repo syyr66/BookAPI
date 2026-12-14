@@ -116,7 +116,12 @@ class Command(BaseCommand):
         """One AuthorProfile per catalogue author, each linked to a seeded user (that is how --clear finds them)."""
         keys = list(authors)
         profiles = AuthorProfile.objects.bulk_create(
-            AuthorProfile(name=a["name"], surname=a["surname"], origin_country=a["country"])
+            AuthorProfile(
+                name=a["name"],
+                surname=a["surname"],
+                origin_country=a["country"],
+                birth_date=date.fromisoformat(a["birth_date"]) if a["birth_date"] else None,
+            )
             for a in authors.values()
         )
         create_users([f"author_{key}" for key in keys], author_profiles=profiles)

@@ -18,6 +18,7 @@ class AuthorProfileFactory(DjangoModelFactory):
     surname = factory.Faker("last_name")
     origin_country = factory.Faker("country_code")
     quote = factory.Faker("sentence")
+    birth_date = factory.Faker("date_between", start_date="-150y", end_date="-20y")
 
 
 class UserFactory(DjangoModelFactory):
