@@ -7,6 +7,9 @@ from users.serializers import AuthorProfileBriefSerializer, AuthorProfileSeriali
 from .models import Book, Genre
 from .validators import validate_isbn as check_isbn
 
+DESCRIPTION_MIN_LENGTH = 50
+DESCRIPTION_MAX_LENGTH = 2000
+
 
 class GenreSerializer(serializers.ModelSerializer):
     class Meta:
@@ -54,8 +57,8 @@ class BookDetailSerializer(serializers.ModelSerializer):
         model = Book
         fields = (
             'id', 'title', 'author', 'isbn',
-            'pub_date', 'price', 'status', 
-            'genres', 'avg_rating', 'reviews_count',
+            'pub_date', 'price', 'status',
+            'genres', 'description', 'avg_rating', 'reviews_count',
             "created_at", "updated_at"
         )
         read_only_fields = fields
@@ -77,7 +80,7 @@ class BookWriteSerializer(serializers.ModelSerializer):
         fields = (
             'id', 'title', 'author', 'isbn',
             'pub_date', 'price', 'status',
-            'genres', 'created_at', 'updated_at'
+            'genres', 'description', 'created_at', 'updated_at'
         )
         read_only_fields = ('id', 'created_at', 'updated_at')
         extra_kwargs = {
@@ -88,12 +91,24 @@ class BookWriteSerializer(serializers.ModelSerializer):
             'price': {'error_messages': {
                 'min_value': 'Price cannot be negative.'
             }},
+            # The model allows a blank blurb (rows created before descriptions existed),
+            # but semantic search needs one, so the API requires it.
+            'description': {'required': True, 'allow_blank': False},
         }
 
     def validate_title(self, value):
         value = " ".join(value.split())
         if len(value) == 0:
             raise serializers.ValidationError("Title cannot be an empty string.")
+        return value
+
+    def validate_description(self, value):
+        value = value.strip()
+        if not DESCRIPTION_MIN_LENGTH <= len(value) <= DESCRIPTION_MAX_LENGTH:
+            raise serializers.ValidationError(
+                f"Description must be {DESCRIPTION_MIN_LENGTH}-{DESCRIPTION_MAX_LENGTH} characters long "
+                f"(got {len(value)})."
+            )
         return value
 
     # TODO: set author from request.user.author_profile in perform_create

@@ -14,9 +14,10 @@ class AuthorProfileSerializer(CountryFieldMixin, serializers.ModelSerializer):
             'quote', 'birth_date', 'books_count'
         )
         extra_kwargs = {
+            # No allow_null: the column is NOT NULL, so null would crash on save (500).
+            # Blank or omitted means "unknown country".
             'origin_country': {
                 'country_dict': ('name', 'code'),
-                'allow_null': True
             },
         }
 
