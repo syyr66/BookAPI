@@ -26,6 +26,7 @@ class GenreFactory(DjangoModelFactory):
 class BookFactory(DjangoModelFactory):
     class Meta:
         model = Book
+        skip_postgeneration_save = True  # the genres hook only sets an M2M; no extra save needed
     
     title = factory.Faker("sentence", nb_words=3)
     description = factory.Faker("paragraph", nb_sentences=4)

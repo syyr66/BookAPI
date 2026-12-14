@@ -10,13 +10,13 @@ class AuthorProfile(models.Model):
     origin_country = CountryField(blank=True)
     quote = models.TextField(blank=True)
 
-    def __str__(self):
-        return f"{self.name} {self.surname}"
-
     class Meta:
         ordering = ['-id']
 
-    
+    def __str__(self):
+        return f"{self.name} {self.surname}"
+
+
 class User(AbstractUser):
     email = models.EmailField(unique=True)
     author_profile = models.OneToOneField(

@@ -7,7 +7,7 @@ from factory.django import DjangoModelFactory
 from users.models import AuthorProfile, User
 
 author_counter = count(0)
-reader_counter = count(0)
+user_counter = count(0)
 
 
 class AuthorProfileFactory(DjangoModelFactory):
@@ -25,7 +25,7 @@ class UserFactory(DjangoModelFactory):
     class Meta:
         model = User
 
-    username = factory.LazyFunction(lambda: f"reader{next(reader_counter)}")
+    username = factory.LazyFunction(lambda: f"user{next(user_counter)}")
     email = factory.LazyAttribute(lambda o: f"{o.username}@example.com")
     # Unusable password: nobody can log in as a generated user.
     # make_password(None) skips hashing, so it is also fast.
