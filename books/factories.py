@@ -28,6 +28,7 @@ class BookFactory(DjangoModelFactory):
         model = Book
     
     title = factory.Faker("sentence", nb_words=3)
+    description = factory.Faker("paragraph", nb_sentences=4)
     author = factory.SubFactory(AuthorProfileFactory)
     isbn = factory.Faker("isbn13", separator="")
     pub_date = factory.Faker("date_between", start_date="-5y", end_date="now")
