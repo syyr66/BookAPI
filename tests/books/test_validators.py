@@ -18,6 +18,12 @@ def test_isbn_must_be_13_digits(value):
         validate_isbn(value)
 
 
+@pytest.mark.parametrize("value", ["9780306406158", "9781861972710", "9780000000001"])
+def test_isbn_checksum_is_verified(value):
+    with pytest.raises(ValidationError, match="checksum"):
+        validate_isbn(value)
+
+
 def test_pub_date_in_future_is_rejected():
     with pytest.raises(ValidationError):
         validate_pub_date(timezone.localdate() + timedelta(days=1))

@@ -2,6 +2,7 @@ from decimal import Decimal
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
+from django.db.models import Avg, Count
 
 from users.models import AuthorProfile, User
 
@@ -17,6 +18,11 @@ class Genre(models.Model):
 
     def __str__(self):
         return f"{self.name}"
+
+class BookQuerySet(models.QuerySet):
+    def with_ratings(self):
+        return self.annotate(avg_rating=Avg("reviews__rating"), reviews_count=Count("reviews", distinct=True))
+
 
 class Book(models.Model):
     class StatusChoices(models.TextChoices):
@@ -36,6 +42,8 @@ class Book(models.Model):
     description = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
+
+    objects = BookQuerySet.as_manager()
 
     class Meta:
         ordering = ["-created_at", "id"]
