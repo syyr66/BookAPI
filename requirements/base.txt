@@ -5,3 +5,5 @@ django-filter==26.2
 django-countries==9.1.0
 django-environ==0.14.0
 drf-spectacular==0.30.0
+# seed_data (runnable in production with --allow-prod) builds its data with factory_boy
+factory-boy==3.3.3
