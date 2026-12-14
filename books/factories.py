@@ -1,10 +1,12 @@
-from decimal import Decimal
-from django.utils.text import slugify
-import factory
-from factory.django import DjangoModelFactory
 import random
-from books.models import Book, Review, Genre
-from users.factories import UserFactory, AuthorProfileFactory
+from decimal import Decimal
+
+import factory
+from django.utils.text import slugify
+from factory.django import DjangoModelFactory
+
+from books.models import Book, Genre, Review
+from users.factories import AuthorProfileFactory, UserFactory
 
 GENRE_NAMES = [
     "Fantasy", "Science Fiction", "Mystery", "Thriller", "Romance",

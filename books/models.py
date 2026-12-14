@@ -1,7 +1,10 @@
-from django.core.validators import MinValueValidator, MaxValueValidator
-from django.db import models
 from decimal import Decimal
+
+from django.core.validators import MaxValueValidator, MinValueValidator
+from django.db import models
+
 from users.models import AuthorProfile, User
+
 from .validators import validate_isbn, validate_pub_date
 
 

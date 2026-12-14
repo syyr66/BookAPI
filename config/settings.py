@@ -1,3 +1,4 @@
+import sys
 from pathlib import Path
 
 import environ
@@ -50,6 +51,22 @@ MIDDLEWARE = [
     'django.contrib.messages.middleware.MessageMiddleware',
     'django.middleware.clickjacking.XFrameOptionsMiddleware',
 ]
+
+
+# Profiling (django-silk) — development only.
+# silk is installed from requirements/dev.txt only, so it must never load in production.
+# It records full request bodies (including passwords), hence staff-only access.
+# Never under pytest: silk writes its own rows on every request, which would skew
+# query-count assertions (django_assert_num_queries) and slow the suite down.
+TESTING = "pytest" in sys.modules
+ENABLE_SILK = DEBUG and env.bool("ENABLE_SILK", default=False) and not TESTING
+
+if ENABLE_SILK:
+    INSTALLED_APPS += ["silk"]
+    MIDDLEWARE.insert(0, "silk.middleware.SilkyMiddleware")
+    SILKY_AUTHENTICATION = True  # must be logged in
+    SILKY_AUTHORISATION = True   # must be staff
+    LOGIN_URL = "admin:login"    # where silk redirects anonymous users
 
 ROOT_URLCONF = 'config.urls'
 
