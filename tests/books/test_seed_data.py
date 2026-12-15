@@ -4,11 +4,10 @@ import pytest
 from django.core.management import call_command
 from django.core.management.base import CommandError
 
-from books.factories import BookFactory, ReviewFactory
 from books.management.commands.seed_data import SEED_EMAIL_DOMAIN, demo_isbn, load_catalogue
 from books.models import Book, Review
 from books.validators import validate_isbn
-from users.factories import UserFactory
+from tests.factories import BookFactory, ReviewFactory, UserFactory
 from users.models import User
 
 pytestmark = pytest.mark.django_db

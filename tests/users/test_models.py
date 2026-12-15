@@ -1,6 +1,6 @@
 import pytest
 
-from users.factories import AuthorProfileFactory, UserFactory
+from tests.factories import AuthorProfileFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 

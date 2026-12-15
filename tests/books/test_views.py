@@ -1,7 +1,7 @@
 import pytest
 from django.urls import reverse
 
-from books.factories import BookFactory, GenreFactory, ReviewFactory
+from tests.factories import BookFactory, GenreFactory, ReviewFactory
 
 pytestmark = pytest.mark.django_db
 

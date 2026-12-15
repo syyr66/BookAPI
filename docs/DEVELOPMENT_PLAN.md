@@ -25,10 +25,10 @@ bookapi/
 │   ├── urls.py                 # /admin/, /api/v1/, /api/schema/, /api/docs/
 │   └── wsgi.py / asgi.py
 ├── users/                      # User, AuthorProfile, registration, JWT, /me
-│   ├── models.py serializers.py views.py urls.py permissions.py admin.py factories.py
+│   ├── models.py serializers.py views.py urls.py permissions.py admin.py
 ├── books/                      # Book, Genre, Review, catalogue endpoints
 │   ├── models.py validators.py serializers.py views.py urls.py
-│   ├── filters.py permissions.py admin.py signals.py factories.py
+│   ├── filters.py permissions.py admin.py signals.py
 │   ├── demo_data/seed_catalogue.json   # public-domain classics with blurbs, for seed_data
 │   └── management/commands/seed_data.py
 ├── discovery/                  # semantic search + recommendations (services, no models)
@@ -42,7 +42,7 @@ bookapi/
 │   ├── exceptions.py           # custom exception handler + domain exceptions
 │   ├── pagination.py
 │   └── permissions.py          # generic permissions (IsAdminOrReadOnly, IsOwnerOrReadOnly)
-├── tests/                      # pytest: conftest.py, users/, books/, discovery/, core/
+├── tests/                      # pytest: conftest.py, factories.py, users/, books/, discovery/, core/
 ├── requirements/ base.txt · dev.txt · prod.txt
 ├── Dockerfile · docker-compose.yml · .env.example · pytest.ini · pyproject.toml (ruff)
 └── .github/workflows/ci.yml
@@ -246,7 +246,7 @@ bookapi/
 
 ## Phase 10 — Testing with pytest (do it alongside each phase, not only at the end)
 - `pytest.ini`: `DJANGO_SETTINGS_MODULE=config.settings.test`, `addopts = --reuse-db -q --cov --cov-report=term-missing`. The test settings use a fast password hasher, `EMBEDDING_PROVIDER="fake"`, a local-memory cache and **no real API keys**. Tests run against Postgres with pgvector, never SQLite.
-- Factories live next to their models, in `users/factories.py` (`UserFactory` with an `author` trait, `AuthorProfileFactory`) and `books/factories.py` (`GenreFactory`, `BookFactory` with a valid generated ISBN-13, a description and a fake embedding, and `ReviewFactory`). They are test-only (factory-boy is a dev dependency), and generated users have unusable passwords.
+- `tests/factories.py`: factory_boy factories for `UserFactory` (with an `author` trait), `AuthorProfileFactory`, `GenreFactory`, `BookFactory` (with a valid generated ISBN-13, a description and a fake embedding) and `ReviewFactory`. They are test-only: factory-boy is a dev dependency, and app code (including `seed_data`) never imports them. Generated users are named `user{n}`/`author{n}` with `@example.com` emails, so they never clash with seeded users, and they have unusable passwords.
 - `tests/conftest.py` fixtures: `api_client`, `user`, `author_user`, `admin_user`, `auth_client(user)` (use `force_authenticate` or a real JWT), `book`, `books_batch`, `fake_embeddings`, and `mock_claude` (patches `discovery.llm` to return a canned response; also has variants that raise a timeout or return invalid JSON).
 - Test suites (use `@pytest.mark.parametrize` heavily):
   - **Validators/models:** ISBN checksum, future pub_date, price/rating constraints, `is_author`, `__str__`, `embedding_text()`.

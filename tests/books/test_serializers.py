@@ -4,7 +4,6 @@ from decimal import Decimal
 import pytest
 from django.utils import timezone
 
-from books.factories import BookFactory, GenreFactory, ReviewFactory
 from books.models import Book
 from books.serializers import (
     DESCRIPTION_MAX_LENGTH,
@@ -14,7 +13,7 @@ from books.serializers import (
     GenreSerializer,
 )
 from books.views import BookDetailAPIView
-from users.factories import AuthorProfileFactory, UserFactory
+from tests.factories import AuthorProfileFactory, BookFactory, GenreFactory, ReviewFactory, UserFactory
 
 pytestmark = pytest.mark.django_db
 
@@ -242,9 +241,7 @@ def test_only_unavailable_books_may_be_free(staff, wells, scifi, context, status
     if valid:
         assert errors == {}
     else:
-        assert errors["non_field_errors"] == [
-            "A book with status == 'available' must have a price greater than 0."
-        ]
+        assert errors["non_field_errors"] == ["A book with status == 'available' must have a price greater than 0."]
 
 
 def test_pub_date_cannot_be_before_the_authors_birth(staff, wells, scifi, context):
