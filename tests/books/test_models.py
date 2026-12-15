@@ -6,8 +6,8 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from books.factories import BookFactory, GenreFactory, ReviewFactory
 from books.models import Book
+from tests.factories import BookFactory, GenreFactory, ReviewFactory
 
 pytestmark = pytest.mark.django_db
 

@@ -1,8 +1,7 @@
 import pytest
 from django.db.models import Count
 
-from books.factories import BookFactory
-from users.factories import AuthorProfileFactory
+from tests.factories import AuthorProfileFactory, BookFactory
 from users.models import AuthorProfile
 from users.serializers import AuthorProfileBriefSerializer, AuthorProfileSerializer
 

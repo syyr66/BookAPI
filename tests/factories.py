@@ -1,23 +1,64 @@
 import random
 from decimal import Decimal
+from itertools import count
 
 import factory
+from django.contrib.auth.hashers import make_password
 from django.utils.text import slugify
 from factory.django import DjangoModelFactory
 
 from books.models import Book, Genre, Review
-from users.factories import AuthorProfileFactory, UserFactory
+from users.models import AuthorProfile, User
+
+author_counter = count(0)
+user_counter = count(0)
 
 GENRE_NAMES = [
-    "Fantasy", "Science Fiction", "Mystery", "Thriller", "Romance",
-    "Horror", "Historical Fiction", "Biography", "Poetry", "Drama",
+    "Fantasy",
+    "Science Fiction",
+    "Mystery",
+    "Thriller",
+    "Romance",
+    "Horror",
+    "Historical Fiction",
+    "Biography",
+    "Poetry",
+    "Drama",
 ]
+
+
+class AuthorProfileFactory(DjangoModelFactory):
+    class Meta:
+        model = AuthorProfile
+
+    name = factory.Faker("first_name")
+    surname = factory.Faker("last_name")
+    origin_country = factory.Faker("country_code")
+    quote = factory.Faker("sentence")
+    birth_date = factory.Faker("date_between", start_date="-150y", end_date="-20y")
+
+
+class UserFactory(DjangoModelFactory):
+    class Meta:
+        model = User
+
+    username = factory.LazyFunction(lambda: f"user{next(user_counter)}")
+    email = factory.LazyAttribute(lambda o: f"{o.username}@example.com")
+    # Unusable password: nobody can log in as a generated user.
+    # make_password(None) skips hashing, so it is also fast.
+    password = factory.LazyFunction(lambda: make_password(None))
+
+    class Params:
+        author = factory.Trait(
+            username=factory.LazyFunction(lambda: f"author{next(author_counter)}"),
+            author_profile=factory.SubFactory(AuthorProfileFactory),
+        )
 
 
 class GenreFactory(DjangoModelFactory):
     class Meta:
         model = Genre
-        django_get_or_create = ('slug',)
+        django_get_or_create = ("slug",)
 
     name = factory.Iterator(GENRE_NAMES)
     slug = factory.LazyAttribute(lambda o: slugify(o.name))
@@ -27,14 +68,14 @@ class BookFactory(DjangoModelFactory):
     class Meta:
         model = Book
         skip_postgeneration_save = True  # the genres hook only sets an M2M; no extra save needed
-    
+
     title = factory.Faker("sentence", nb_words=3)
     description = factory.Faker("paragraph", nb_sentences=4)
     author = factory.SubFactory(AuthorProfileFactory)
     isbn = factory.Faker("isbn13", separator="")
     pub_date = factory.Faker("date_between", start_date="-5y", end_date="now")
     price = factory.LazyFunction(lambda: Decimal(random.randint(100, 10_000)) / 100)
-    
+
     class Params:
         out_of_stock = factory.Trait(status=Book.StatusChoices.OUT_OF_STOCK)
 
