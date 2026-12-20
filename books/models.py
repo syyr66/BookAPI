@@ -2,7 +2,7 @@ from decimal import Decimal
 
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
-from django.db.models import Avg, Count
+from django.db.models import Avg, Count, Prefetch
 
 from users.models import AuthorProfile, User
 
@@ -22,6 +22,11 @@ class Genre(models.Model):
 class BookQuerySet(models.QuerySet):
     def with_ratings(self):
         return self.annotate(avg_rating=Avg("reviews__rating"), reviews_count=Count("reviews", distinct=True))
+
+    def with_details(self):
+        """Everything BookDetailSerializer needs, including the author's books_count."""
+        authors = AuthorProfile.objects.annotate(books_count=Count("books"))
+        return self.with_ratings().prefetch_related(Prefetch("author", queryset=authors), "genres")
 
 
 class Book(models.Model):
