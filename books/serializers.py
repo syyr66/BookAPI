@@ -4,7 +4,7 @@ from rest_framework import serializers
 
 from users.serializers import AuthorProfileBriefSerializer, AuthorProfileSerializer
 
-from .models import Book, Genre
+from .models import Book, Genre, Review
 from .validators import validate_isbn as check_isbn
 
 DESCRIPTION_MIN_LENGTH = 50
@@ -111,8 +111,6 @@ class BookWriteSerializer(serializers.ModelSerializer):
             )
         return value
 
-    # TODO: set author from request.user.author_profile in perform_create
-    # and keep the field writeable only for staff
     def validate_author(self, author):
         user = self.context["request"].user
         if user.is_staff:
@@ -173,5 +171,81 @@ class BookWriteSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class TargetBookDefault:
+    requires_context = True
+
+    def __call__(self, serializer_field):
+        return serializer_field.context['target_book']
+
+
 class ReviewSerializer(serializers.ModelSerializer):
-    pass
+    reviewer = serializers.HiddenField(
+        default=serializers.CreateOnlyDefault(
+            serializers.CurrentUserDefault()
+        )
+    )
+    target_book = serializers.HiddenField(
+        default=serializers.CreateOnlyDefault(
+            TargetBookDefault()
+        )
+    )
+    reviewer_username = serializers.CharField(
+        source='reviewer.username',
+        read_only=True
+    )
+    
+    class Meta:
+        model = Review
+        fields = (
+            'id',
+            'reviewer',
+            'reviewer_username',
+            'target_book',
+            'target_book_id',
+            'comment',
+            'rating',
+            'created_at',
+            'updated_at'
+        )
+        read_only_fields = ('target_book_id', 'created_at', 'updated_at')
+        extra_kwargs = {
+            "comment": {
+                "min_length": 10,
+                "error_messages": {
+                    "min_length": "Must be at least 10 characters long."
+                }
+            },
+            "rating": {
+                "error_messages": {
+                    rule: "Must be between 1 and 5." for rule in ("min_value", "max_value")
+                }
+            },
+        }
+        validators = []
+        
+    def validate(self, attrs):
+        if self.instance is not None:
+            reviewer = self.instance.reviewer
+            target_book = self.instance.target_book
+        else:
+            reviewer = attrs['reviewer']
+            target_book = attrs['target_book']
+
+        # Check reviewer isn't book's author
+        if (
+            reviewer.author_profile_id is not None and 
+            reviewer.author_profile_id == target_book.author_id
+        ):
+            raise serializers.ValidationError("Authors cannot review their own books.")
+
+        # Uniqueness check for [reviewer, target_book]
+        qs = Review.objects.filter(reviewer=reviewer, target_book=target_book)
+        if self.instance is not None:
+            qs = qs.exclude(pk=self.instance.pk)
+
+        if qs.exists():
+            raise serializers.ValidationError({
+                "target_book": "Duplicate reviews are not allowed under the same book."
+            })
+
+        return attrs
