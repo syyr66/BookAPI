@@ -1,4 +1,5 @@
 import random
+from datetime import timedelta
 from decimal import Decimal
 from itertools import count
 
@@ -73,7 +74,18 @@ class BookFactory(DjangoModelFactory):
     description = factory.Faker("paragraph", nb_sentences=4)
     author = factory.SubFactory(AuthorProfileFactory)
     isbn = factory.Faker("isbn13", separator="")
-    pub_date = factory.Faker("date_between", start_date="-5y", end_date="now")
+    pub_date = factory.Faker(
+        "date_between",
+        start_date=factory.LazyAttribute(
+            lambda obj: (
+                obj.factory_parent.author.birth_date + timedelta(days=1)
+                if obj.factory_parent.author is not None and
+                   obj.factory_parent.author.birth_date is not None
+                else "-5y"
+            )
+        ),
+        end_date="today",
+    )
     price = factory.LazyFunction(lambda: Decimal(random.randint(100, 10_000)) / 100)
 
     class Params:
