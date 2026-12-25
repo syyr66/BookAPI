@@ -15,10 +15,9 @@ from books.serializers import (
     ReviewSerializer,
 )
 from tests.factories import AuthorProfileFactory, BookFactory, GenreFactory, ReviewFactory, UserFactory
+from tests.payloads import BLURB, book_payload, book_payload_without
 
 pytestmark = pytest.mark.django_db
-
-BLURB = "A Victorian inventor travels to the year 802,701 and finds humanity split into two species."
 
 
 # --- Fixtures ---------------------------------------------------------------------
@@ -81,24 +80,6 @@ def review_serializer(context):
 # --- Helper functions -------------------------------------------------------------
 
 
-def payload(author, /, **overrides):
-    return {
-        "title": "The Time Machine",
-        "author": author.pk,
-        "isbn": "978-0-306-40615-7",
-        "pub_date": "1895-05-07",
-        "price": "7.99",
-        "status": "available",
-        "genres": ["science-fiction"],
-        "description": BLURB,
-        **overrides,
-    }
-
-
-def payload_without(author, /, *fields):
-    return {name: value for name, value in payload(author).items() if name not in fields}
-
-
 def write(user, context, data, instance=None, partial=False):
     serializer = BookWriteSerializer(instance=instance, data=data, partial=partial, context=context(user))
     serializer.is_valid()
@@ -134,7 +115,7 @@ class TestBookReadSerializers:
         book = BookFactory(author=wells, genres=[scifi], description=BLURB)
         BookFactory(author=wells)
 
-        data = BookDetailSerializer(Book.objects.with_details().get(pk=book.pk)).data
+        data = BookDetailSerializer(Book.objects.with_author_and_genres(include_books_count=True).get(pk=book.pk)).data
 
         assert data["description"] == BLURB
         assert data["genres"] == [{"name": "Science Fiction", "slug": "science-fiction"}]
@@ -145,14 +126,16 @@ class TestBookReadSerializers:
     @pytest.mark.parametrize("serializer_class", [BookListSerializer, BookDetailSerializer])
     def test_book_without_author(self, serializer_class):
         book = BookFactory(author=None)
-        assert serializer_class(Book.objects.with_details().get(pk=book.pk)).data["author"] is None
-
+        assert (
+            serializer_class(Book.objects.with_author_and_genres(include_books_count=True)
+                             .get(pk=book.pk)).data["author"] is None
+        )
 
 class TestBookWriteSerializer:
     # --- happy paths ---
 
     def test_staff_creates_a_book_for_any_author(self, staff, wells, scifi, context):
-        serializer = write(staff, context, payload(wells, description=f"   {BLURB}   "))
+        serializer = write(staff, context, book_payload(wells, description=f"   {BLURB}   "))
         assert serializer.errors == {}
 
         book = serializer.save()
@@ -162,10 +145,10 @@ class TestBookWriteSerializer:
         assert list(book.genres.all()) == [scifi]
 
     def test_author_creates_a_book_for_own_profile(self, wells_user, wells, scifi, context):
-        assert write(wells_user, context, payload(wells)).errors == {}
+        assert write(wells_user, context, book_payload(wells)).errors == {}
 
     def test_optional_fields_can_be_omitted(self, staff, wells, context):
-        serializer = write(staff, context, payload_without(wells, "pub_date", "status", "genres"))
+        serializer = write(staff, context, book_payload_without(wells, "pub_date", "status", "genres"))
         assert serializer.errors == {}
 
         book = serializer.save()
@@ -175,7 +158,7 @@ class TestBookWriteSerializer:
         assert not book.genres.exists()
 
     def test_read_only_fields_are_ignored(self, staff, wells, scifi, context):
-        serializer = write(staff, context, payload(wells, created_at="2000-01-01T00:00:00Z", id=10**9))
+        serializer = write(staff, context, book_payload(wells, created_at="2000-01-01T00:00:00Z", id=10**9))
         book = serializer.save()
         assert book.pk != 10**9
         assert book.created_at.year != 2000
@@ -183,28 +166,29 @@ class TestBookWriteSerializer:
     # --- author rules ---
 
     def test_reader_cannot_create_books(self, reader, wells, scifi, context):
-        errors = write(reader, context, payload(wells)).errors
+        errors = write(reader, context, book_payload(wells)).errors
         assert errors["author"] == ["Only authors are permitted to create books."]
 
     def test_author_cannot_create_books_for_someone_else(self, wells_user, scifi, context):
         other = AuthorProfileFactory(birth_date=date(1800, 1, 1))
-        errors = write(wells_user, context, payload(other)).errors
-        assert errors["author"] == ["Creating a book on someone else's behalf is prohibited."]
+        errors = write(wells_user, context, book_payload(other)).errors
+        assert errors["author"] == ["Creating a book on behalf of another author is not allowed."]
 
     def test_author_cannot_hand_own_book_to_someone_else(self, wells_user, wells, context):
         book = BookFactory(author=wells)
         other = AuthorProfileFactory(birth_date=date(1800, 1, 1))
-        assert "author" in write(wells_user, context, {"author": other.pk}, instance=book, partial=True).errors
+        errors = write(wells_user, context, {"author": other.pk}, instance=book, partial=True).errors
+        assert errors["author"] == ["Changing the author of an existing book is not allowed."]
 
     @pytest.mark.parametrize("author", [None, "", 10**9], ids=["null", "blank", "unknown"])
     def test_author_must_be_an_existing_profile(self, staff, wells, scifi, context, author):
-        assert "author" in write(staff, context, payload(wells, author=author)).errors
+        assert "author" in write(staff, context, book_payload(wells, author=author)).errors
 
     # --- field validation ---
 
     @pytest.mark.parametrize("field", ["title", "author", "isbn", "price", "description"])
     def test_required_fields(self, staff, wells, scifi, context, field):
-        assert set(write(staff, context, payload_without(wells, field)).errors) == {field}
+        assert set(write(staff, context, book_payload_without(wells, field)).errors) == {field}
 
     @pytest.mark.parametrize(
         ("isbn", "message"),
@@ -215,11 +199,11 @@ class TestBookWriteSerializer:
         ],
     )
     def test_isbn_must_be_a_valid_isbn13(self, staff, wells, scifi, context, isbn, message):
-        assert write(staff, context, payload(wells, isbn=isbn)).errors["isbn"] == [message]
+        assert write(staff, context, book_payload(wells, isbn=isbn)).errors["isbn"] == [message]
 
     def test_isbn_must_be_unique_after_normalisation(self, staff, wells, scifi, context):
         BookFactory(isbn="9780306406157")
-        errors = write(staff, context, payload(wells, isbn="978 0 306 40615 7")).errors
+        errors = write(staff, context, book_payload(wells, isbn="978 0 306 40615 7")).errors
         assert errors["isbn"] == ["ISBN must be unique."]
 
     @pytest.mark.parametrize(
@@ -227,17 +211,17 @@ class TestBookWriteSerializer:
         [("  The   Time\tMachine ", "The Time Machine"), ("War of the Worlds", "War of the Worlds")],
     )
     def test_title_whitespace_is_normalised(self, staff, wells, scifi, context, title, expected):
-        serializer = write(staff, context, payload(wells, title=title))
+        serializer = write(staff, context, book_payload(wells, title=title))
         assert serializer.validated_data["title"] == expected
 
     @pytest.mark.parametrize("title", ["", "   "])
     def test_title_cannot_be_blank(self, staff, wells, scifi, context, title):
-        errors = write(staff, context, payload(wells, title=title)).errors
+        errors = write(staff, context, book_payload(wells, title=title)).errors
         assert errors["title"] == ["Title cannot be an empty string."]
 
     @pytest.mark.parametrize("length", [DESCRIPTION_MIN_LENGTH, DESCRIPTION_MAX_LENGTH])
     def test_description_length_limits_are_inclusive(self, staff, wells, scifi, context, length):
-        assert write(staff, context, payload(wells, description="x" * length)).errors == {}
+        assert write(staff, context, book_payload(wells, description="x" * length)).errors == {}
 
     @pytest.mark.parametrize(
         "description",
@@ -250,43 +234,43 @@ class TestBookWriteSerializer:
         ids=["blank", "short", "short-after-strip", "long"],
     )
     def test_description_outside_the_limits_is_rejected(self, staff, wells, scifi, context, description):
-        assert "description" in write(staff, context, payload(wells, description=description)).errors
+        assert "description" in write(staff, context, book_payload(wells, description=description)).errors
 
     def test_negative_price_has_a_custom_message(self, staff, wells, scifi, context):
-        errors = write(staff, context, payload(wells, price="-1.00", status="out_of_stock")).errors
+        errors = write(staff, context, book_payload(wells, price="-1.00", status="out_of_stock")).errors
         assert errors["price"] == ["Price cannot be negative."]
 
     def test_future_pub_date_is_rejected(self, staff, wells, scifi, context):
         tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
-        assert "pub_date" in write(staff, context, payload(wells, pub_date=tomorrow)).errors
+        assert "pub_date" in write(staff, context, book_payload(wells, pub_date=tomorrow)).errors
 
     def test_unknown_genre_is_rejected(self, staff, wells, scifi, context):
-        assert "genres" in write(staff, context, payload(wells, genres=["cooking"])).errors
+        assert "genres" in write(staff, context, book_payload(wells, genres=["cooking"])).errors
 
     # --- object-level rules (non_field_errors) ---
 
     @pytest.mark.parametrize(("status", "valid"), [("available", False), ("out_of_stock", True), ("in_repair", True)])
     def test_only_unavailable_books_may_be_free(self, staff, wells, scifi, context, status, valid):
-        errors = write(staff, context, payload(wells, price="0.00", status=status)).errors
+        errors = write(staff, context, book_payload(wells, price="0.00", status=status)).errors
         if valid:
             assert errors == {}
         else:
             assert errors["non_field_errors"] == ["A book with status == 'available' must have a price greater than 0."]
 
     def test_omitted_status_counts_as_available(self, staff, wells, scifi, context):
-        data = {**payload_without(wells, "status"), "price": "0.00"}
+        data = {**book_payload_without(wells, "status"), "price": "0.00"}
         assert "non_field_errors" in write(staff, context, data).errors
 
     def test_pub_date_cannot_be_before_the_authors_birth(self, staff, wells, scifi, context):
-        errors = write(staff, context, payload(wells, pub_date="1850-01-01")).errors
+        errors = write(staff, context, book_payload(wells, pub_date="1850-01-01")).errors
         assert errors["non_field_errors"] == ["Publication date cannot be earlier than the author's birth date."]
 
     def test_pub_date_is_not_compared_when_birth_date_is_unknown(self, staff, scifi, context):
         homer = AuthorProfileFactory(birth_date=None)
-        assert write(staff, context, payload(homer, pub_date="1488-01-01")).errors == {}
+        assert write(staff, context, book_payload(homer, pub_date="1488-01-01")).errors == {}
 
     def test_both_object_rules_are_reported_together(self, staff, wells, scifi, context):
-        errors = write(staff, context, payload(wells, pub_date="1850-01-01", price="0")).errors
+        errors = write(staff, context, book_payload(wells, pub_date="1850-01-01", price="0")).errors
         assert len(errors["non_field_errors"]) == 2
 
     # --- partial update ---
