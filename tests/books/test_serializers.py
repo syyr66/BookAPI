@@ -184,6 +184,27 @@ class TestBookWriteSerializer:
     def test_author_must_be_an_existing_profile(self, staff, wells, scifi, context, author):
         assert "author" in write(staff, context, book_payload(wells, author=author)).errors
 
+    def test_author_cannot_update_someones_book(self, wells_user, context):
+        author = AuthorProfileFactory()
+        book = BookFactory(author=author)
+        errors = write(wells_user, context, book_payload(author), book).errors
+        assert errors["author"] == ["Updating someone's book is not allowed."]
+
+    def test_only_staff_can_assign_author_for_book_without_author(self, wells_user, staff, wells, scifi, context):
+        book = BookFactory(author=None)
+        another_author = AuthorProfileFactory()
+
+        # Requests from non-staff:
+        # 1. new author is the same author
+        errors_same = write(wells_user, context, book_payload(wells), book).errors
+        # 2. new author is another author
+        errors_another = write(wells_user, context, book_payload(another_author), book).errors
+        assert errors_same["author"] == errors_another["author"] == ["Only staff can update other people's books."]
+
+        # Request from staff user
+        errors = write(staff, context, book_payload(wells), book).errors
+        assert errors == {}
+
     # --- field validation ---
 
     @pytest.mark.parametrize("field", ["title", "author", "isbn", "price", "description"])
