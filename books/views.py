@@ -1,36 +1,35 @@
-from rest_framework import generics, mixins, permissions, status, viewsets
+from rest_framework import mixins, permissions, status, viewsets
 from rest_framework.decorators import action
 from rest_framework.response import Response
 
 from .models import Book, Review
-from .serializers import BookDetailSerializer, BookListSerializer, ReviewSerializer
+from .permissions import IsBookAuthorOrAdmin
+from .serializers import (
+    BookDetailSerializer,
+    BookListSerializer,
+    BookWriteSerializer,
+    ReviewSerializer,
+)
 
 
-class BookListAPIView(generics.ListAPIView):
-    serializer_class = BookListSerializer
-
-    def get_queryset(self):
-        return (
-            Book.objects
-            .with_ratings()
-            .select_related(
-                'author'
-            ).prefetch_related(
-                'genres', 
-            )
-        )
-    
-
-class BookDetailAPIView(generics.RetrieveAPIView):
-    serializer_class = BookDetailSerializer
-    lookup_url_kwarg = 'book_id'
-
-    def get_queryset(self):
-        return Book.objects.with_details()
-
-
-class BookViewSet(viewsets.GenericViewSet):
+class BookViewSet(viewsets.ModelViewSet):
     queryset = Book.objects.all()
+    serializer_class = BookWriteSerializer
+    permission_classes = [IsBookAuthorOrAdmin]
+
+    def get_serializer_class(self):
+        if self.action == 'list':
+           return BookListSerializer
+        if self.action == 'retrieve':
+            return BookDetailSerializer
+        return super().get_serializer_class()
+
+    def get_queryset(self):
+        if self.action in ('list', 'retrieve'):
+            return Book.objects.with_author_and_genres(
+                include_books_count=self.action == 'retrieve'
+            )
+        return Book.objects.all()
 
     @action(
             detail=True, 

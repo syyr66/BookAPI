@@ -37,8 +37,14 @@ class BookListSerializer(serializers.ModelSerializer):
     class Meta:
         model = Book
         fields = (
-            'id', 'title', 'author', 'price', 'status', 
-            'genres', 'avg_rating', 'reviews_count',
+            'id',
+            'title',
+            'author',
+            'price',
+            'status', 
+            'genres',
+            'avg_rating',
+            'reviews_count',
         )
         read_only_fields = fields
 
@@ -56,10 +62,19 @@ class BookDetailSerializer(serializers.ModelSerializer):
     class Meta:
         model = Book
         fields = (
-            'id', 'title', 'author', 'isbn',
-            'pub_date', 'price', 'status',
-            'genres', 'description', 'avg_rating', 'reviews_count',
-            "created_at", "updated_at"
+            'id', 
+            'title',
+            'author',
+            'isbn',
+            'pub_date',
+            'price',
+            'status',
+            'genres',
+            'description',
+            'avg_rating',
+            'reviews_count',
+            "created_at",
+            "updated_at"
         )
         read_only_fields = fields
 
@@ -78,22 +93,40 @@ class BookWriteSerializer(serializers.ModelSerializer):
     class Meta:
         model = Book
         fields = (
-            'id', 'title', 'author', 'isbn',
-            'pub_date', 'price', 'status',
-            'genres', 'description', 'created_at', 'updated_at'
+            'id',
+            'title',
+            'author',
+            'isbn',
+            'pub_date',
+            'price',
+            'status',
+            'genres',
+            'description',
+            'created_at',
+            'updated_at'
         )
         read_only_fields = ('id', 'created_at', 'updated_at')
         extra_kwargs = {
-            'author': {'required': True, 'allow_null': False},
-            'title': {'error_messages': {
-                'blank': 'Title cannot be an empty string.'
-            }},
-            'price': {'error_messages': {
-                'min_value': 'Price cannot be negative.'
-            }},
+            'author': {
+                'required': True, 
+                'allow_null': False
+            },
+            'title': {
+                'error_messages': {
+                    'blank': 'Title cannot be an empty string.'
+                }
+            },
+            'price': {
+                'error_messages': {
+                    'min_value': 'Price cannot be negative.'
+                }
+            },
             # The model allows a blank blurb (rows created before descriptions existed),
             # but semantic search needs one, so the API requires it.
-            'description': {'required': True, 'allow_blank': False},
+            'description': {
+                'required': True,
+                'allow_blank': False
+            },
         }
 
     def validate_title(self, value):
@@ -112,18 +145,38 @@ class BookWriteSerializer(serializers.ModelSerializer):
         return value
 
     def validate_author(self, author):
+        is_update = self.instance is not None
+
         user = self.context["request"].user
         if user.is_staff:
             return author
 
         author_profile_id = getattr(user, 'author_profile_id', None)
-
         if author_profile_id is None:
-            raise serializers.ValidationError("Only authors are permitted to create books.")
-        if author_profile_id != author.id:
             raise serializers.ValidationError(
-                "Creating a book on someone else's behalf is prohibited."
+                f"Only authors are permitted to {"update" if is_update else "create"} books."
             )
+
+        if is_update:
+            # Updating an existing book
+            if not self.instance.author:
+                raise serializers.ValidationError(
+                    "Only staff can update other people's books."
+                )
+            if author_profile_id != self.instance.author_id:
+                raise serializers.ValidationError(
+                    "Updating someone's book is not allowed."
+                )
+            if author.pk != self.instance.author_id:
+                raise serializers.ValidationError(
+                    "Changing the author of an existing book is not allowed."
+                )
+        else:
+            # Creating a book
+            if author_profile_id != author.id:
+                raise serializers.ValidationError(
+                    "Creating a book on behalf of another author is not allowed."
+                )
         return author
 
     def validate_isbn(self, value):
@@ -207,7 +260,11 @@ class ReviewSerializer(serializers.ModelSerializer):
             'created_at',
             'updated_at'
         )
-        read_only_fields = ('target_book_id', 'created_at', 'updated_at')
+        read_only_fields = (
+            'target_book_id',
+            'created_at',
+            'updated_at'
+        )
         extra_kwargs = {
             "comment": {
                 "min_length": 10,

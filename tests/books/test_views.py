@@ -1,19 +1,22 @@
 import pytest
 from django.urls import reverse
 
-from books.models import Review
+from books.models import Book, Review
 from tests.factories import BookFactory, GenreFactory, ReviewFactory
+from tests.payloads import book_payload_without
 
 pytestmark = pytest.mark.django_db
 
 REVIEW = {"comment": "Such a nice book!", "rating": 4}
 
 
-class TestBookListDetailAPIViews:
+class TestBookViewSet:
     def make_books(self, n):
         genres = [GenreFactory(name="Fantasy"), GenreFactory(name="Horror")]
         for book in BookFactory.create_batch(n, genres=genres):
             ReviewFactory.create_batch(2, target_book=book)
+
+    # --- list ---
 
     def test_book_list(self, api_client):
         self.make_books(3)
@@ -30,23 +33,76 @@ class TestBookListDetailAPIViews:
         with django_assert_num_queries(2):
             api_client.get(reverse("books:book-list"))
 
-    def test_book_detail(self, api_client):
+    # --- retrieve ---
+
+    def test_book_retrieve(self, api_client):
         book = BookFactory()
-        response = api_client.get(reverse("books:book-detail", kwargs={"book_id": book.pk}))
+        response = api_client.get(reverse("books:book-detail", kwargs={"pk": book.pk}))
         assert response.status_code == 200
         assert response.data["description"] == book.description
         assert response.data["author"]["books_count"] == 1
 
-    def test_book_detail_404(self, api_client):
-        assert api_client.get(reverse("books:book-detail", kwargs={"book_id": 10**9})).status_code == 404
+    @pytest.mark.parametrize("n_reviews", [0, 10])
+    def test_book_retrieve_has_no_n_plus_one(self, api_client, django_assert_num_queries, n_reviews):
+        book = BookFactory(genres=[GenreFactory(name="Fantasy"), GenreFactory(name="Horror")])
+        BookFactory.create_batch(3, author=book.author)
+        ReviewFactory.create_batch(n_reviews, target_book=book)
+        # 1 query for the book (ratings annotated) + 1 for genres + 1 for the author with books_count
+        with django_assert_num_queries(3):
+            api_client.get(reverse("books:book-detail", kwargs={"pk": book.pk}))
+
+    def test_book_retrieve_404(self, api_client):
+        assert api_client.get(reverse("books:book-detail", kwargs={"pk": 10**9})).status_code == 404
 
     def test_author_list(self, api_client, books_batch):
         response = api_client.get(reverse("users:list-authors"))
         assert response.status_code == 200
         assert {a["books_count"] for a in response.data} == {1}
 
+    # --- create ---
+    def test_book_create(self, api_client, author_user):
+        api_client.force_authenticate(author_user)
+        response = api_client.post(
+            reverse("books:book-list"),
+            data=book_payload_without(author_user.author_profile, "genres"),
+            format="json"
+        )
+        assert response.status_code == 201
+        assert response.data["isbn"] == "9780306406157"
 
-class TestBookViewSet:
+    def test_book_create_with_invalid_data_400(self, api_client, author_user):
+        api_client.force_authenticate(author_user)
+        response = api_client.post(reverse("books:book-list"), data={}, format="json")
+        assert response.status_code == 400
+        assert not Book.objects.exists()
+
+    # --- update ---
+
+    def test_author_updates_own_book(self, api_client, author_user):
+        book = BookFactory(author=author_user.author_profile, title="Old title")
+        api_client.force_authenticate(author_user)
+
+        response = api_client.patch(
+            reverse("books:book-detail", kwargs={"pk": book.pk}), data={"title": "New title"}, format="json"
+        )
+
+        assert response.status_code == 200
+        book.refresh_from_db()
+        assert book.title == "New title"
+
+    # --- destroy ---
+
+    def test_author_deletes_own_book_with_its_reviews(self, api_client, author_user):
+        book = BookFactory(author=author_user.author_profile)
+        ReviewFactory.create_batch(2, target_book=book)
+        api_client.force_authenticate(author_user)
+
+        response = api_client.delete(reverse("books:book-detail", kwargs={"pk": book.pk}))
+
+        assert response.status_code == 204
+        assert not Book.objects.filter(pk=book.pk).exists()
+        assert not Review.objects.filter(target_book_id=book.pk).exists()
+
     # --- @action: reviews ---
 
     @pytest.fixture
