@@ -54,7 +54,7 @@ bookapi/
 | Anonymous | no token | read books, authors, genres, reviews; semantic search; register; obtain a token |
 | Reader | authenticated user | + create/edit/delete **own** reviews, view/edit own account (`users/me/`), apply to become an author, get recommendations |
 | Author | `user.is_author` (has `author_profile`) | + create/edit/delete **own** books, see own drafts, publish/archive own books (`set-status`, the only way to change the status), edit own AuthorProfile; can't review own books |
-| Admin/staff | `is_staff` | full CRUD on everything and sees all drafts, but doesn't change a book's status (only its author does); approve/reject author applications; link users to author profiles; trigger re-embedding |
+| Admin/staff | `is_staff` | full CRUD on everything, sees all drafts and changes any book's status (via `set-status`, under the same rules as authors); approve/reject author applications; link users to author profiles; trigger re-embedding |
 
 ### Endpoint map (`/api/v1/`)
 | Endpoint | Methods | Notes |
@@ -69,7 +69,7 @@ bookapi/
 | `genres/` | CRUD | write = admin; lookup by `slug` |
 | `books/` | CRUD | filter/search/order/paginate; write = admin or the book's author; drafts are visible only to their author and staff |
 | `books/{id}/reviews/` | GET, POST | `@action(detail=True, methods=[get, post])` |
-| `books/{id}/set-status/` | POST | `@action`, the book's author only; body `{"status": "published"}`; validates the transition and the publishing rule |
+| `books/{id}/set-status/` | POST | `@action`, the book's author or admin; body `{"status": "published"}`; validates the transition and the publishing rule |
 | `books/top-rated/` | GET | `@action(detail=False)`, annotated avg rating |
 | `books/{id}/similar/` | GET | `@action(detail=True)`, nearest neighbours by embedding |
 | `search/semantic/` | GET | `?q=...` + all `BookFilter` params; paginated; anonymous allowed |
@@ -116,12 +116,12 @@ bookapi/
   - `get_queryset()` uses `select_related("author")`, `prefetch_related("genres")` and `.annotate(avg_rating=Avg("reviews__rating"), reviews_count=Count("reviews", distinct=True))`. This avoids N+1 queries.
   - Actions:
     - `reviews` (GET: paginated list; POST: create)
-    - `set_status` (POST, **the book's author only**), see "Publication status" below.
+    - `set_status` (POST, **the book's author or admin**), see "Publication status" below.
     - `top_rated` (detail=False: books with ≥N reviews, ordered by avg_rating)
 - `AuthorProfileViewSet` (+ `books` action), `GenreViewSet` (`lookup_field="slug"`), and `ReviewViewSet` (no `create`; creation goes through the book action). Use the mixins `List/Retrieve/Update/Destroy` + `GenericViewSet`. This is good practice composing mixins instead of using a full ModelViewSet.
 - Use a `DefaultRouter` per app; set `url_path="set-status"` / `"top-rated"` on the actions so the URLs use hyphens.
 - Check every route in the browsable API.
-- **Permissions are pulled forward from Phase 5.** DRF allows everything by default, so every write endpoint ships with its permission class in the same commit: the global `IsAuthenticatedOrReadOnly` default, `IsBookAuthorOrAdmin`, `IsBookAuthor` (set-status), `IsOwnerOrReadOnly` (reviews) and `IsAdminOrOwnProfile`/`IsAdminOrReadOnly` (authors, genres). Phase 5 then only adds what depends on JWT (401 vs 403).
+- **Permissions are pulled forward from Phase 5.** DRF allows everything by default, so every write endpoint ships with its permission class in the same commit: the global `IsAuthenticatedOrReadOnly` default, `IsBookAuthorOrAdmin` (books, including `set-status`), `IsOwnerOrReadOnly` (reviews) and `IsAdminOrOwnProfile`/`IsAdminOrReadOnly` (authors, genres). Phase 5 then only adds what depends on JWT (401 vs 403).
 
 ### Publication status (replaces `price` and the stock status)
 - **Remove `Book.price`** and both price constraints. A review portal has nothing to sell.
@@ -135,8 +135,8 @@ bookapi/
 
 - **Allowed transitions:** `draft → published`, `published → archived`, `archived → published`. Nothing goes back to `draft` once it has been public, since it may already have reviews. The same status again is a no-op (200). A forbidden transition is a 400 validation error for now; Phase 7 turns it into a 409 `InvalidStatusTransition`.
 - **Publishing rule:** a book can only become `published` if it has a description (it already must, via the API) and **at least one genre**. These are exactly what semantic search needs. A DB `CheckConstraint` can't see M2M rows, so this rule lives in the serializer only.
-- **`set-status`:** `POST /books/{id}/set-status/` with `{"status": "published"}` in the body (not in the URL: it's data, and a body field gives a clear 400). Only the book's author (`IsBookAuthor`, no staff bypass). `BookStatusSerializer` (`fields = ("status",)`, `required=True`) checks the transition and the publishing rule.
-- **`BookWriteSerializer`:** `status` is read-only. New books start as `draft`, and `set-status` is the only way to change it, so even staff editing a book through PATCH can't publish it.
+- **`set-status`:** `POST /books/{id}/set-status/` with `{"status": "published"}` in the body (not in the URL: it's data, and a body field gives a clear 400). The book's author or an admin (`IsBookAuthorOrAdmin`, inherited from the viewset). Admins need it for books whose author has no account (e.g. classics) or that have no author: nobody else could publish those. The transition and publishing rules apply to admins too. `BookStatusSerializer` (`fields = ("status",)`, `required=True`) checks the transition and the publishing rule.
+- **`BookWriteSerializer`:** `status` is read-only. New books start as `draft`, and `set-status` is the only way to change it, so nobody, staff included, can skip the transition and publishing rules through PATCH.
 - **Visibility:** `BookQuerySet.visible_to(user)`: staff see everything; everyone else sees `published` + `archived` books plus their own drafts. `BookViewSet.get_queryset()` applies it for every action, so someone else's draft is a 404 (not a 403) and doesn't leak that it exists.
 - **Reviews** can only be created for `published` books (`ReviewSerializer.validate()`). `top-rated`, semantic search, `similar/` and recommendations use `published` books only.
 - `seed_data` publishes the whole demo catalogue and archives a small share, so archived books appear in the demo.
@@ -177,9 +177,8 @@ bookapi/
 `core/permissions.py` + `books/permissions.py`:
 - `IsAdminOrReadOnly`: `SAFE_METHODS` for everyone, writes only for `is_staff`. Use it for genres and authors.
 - `IsOwnerOrReadOnly` (`has_object_permission`: `obj.reviewer == request.user`) or admin. Use it for reviews.
-- `IsBookAuthorOrAdmin`: create needs `is_author` or staff, and object writes need `obj.author_id == request.user.author_profile_id` or staff. Check `obj.author_id is not None` first: a book without an author must not match a user without a profile (`None == None`).
-- `IsBookAuthor`: like the above but without the staff bypass. Use it for `set_status`.
-- Use `get_permissions()` to give each action its own permissions (e.g. `set_status` → `IsBookAuthor`, `reviews` POST → `IsAuthenticated`).
+- `IsBookAuthorOrAdmin` (all book writes, including `set_status`): create needs `is_author` or staff, and object writes need `obj.author_id == request.user.author_profile_id` or staff. Check `obj.author_id is not None` first: a book without an author must not match a user without a profile (`None == None`).
+- Use `get_permissions()` to give each action its own permissions (e.g. `reviews` POST → `IsAuthenticated`).
 - Default to `IsAuthenticatedOrReadOnly` globally.
 - Key point to understand: the difference between 401 and 403. A request with no or invalid credentials gets 401 (JWT sends `WWW-Authenticate`). An authenticated request that isn't allowed gets 403.
 
@@ -275,7 +274,7 @@ bookapi/
   - **Auth:** register (success, duplicate email with different case, weak password, mismatched passwords), token obtain/refresh, blacklist → refresh returns 401, `/me`.
   - **Author applications:** create (anonymous → 401, reader → 201, already an author or already pending → 400, `status`/`user` in the body are ignored), someone else's application → 404, approve/reject by a non-admin → 403, approve creates and links exactly one profile, approve with an existing profile (already linked → 400), reject without a reason → 400, second review → 409, re-applying after a rejection → 201, an error during approval rolls everything back.
   - **Permissions matrix:** a parametrized table of role × endpoint × method → expected status (including `recommendations/` → 401 for anonymous).
-  - **Books CRUD + actions:** `set-status` (the book's author → 200, admin/reader/other author → 403, forbidden transition → 409, publishing without a genre → 400, PATCH ignores `status`), draft visibility (someone else's draft → 404 on detail and missing from the list), review on a draft/archived book → 400, `top-rated`, `reviews` GET/POST, duplicate review → 409/400, self-review → 400.
+  - **Books CRUD + actions:** `set-status` (the book's author/admin → 200, reader/other author → 403, a book without an author → admin only, forbidden transition → 409, publishing without a genre → 400, PATCH ignores `status`), draft visibility (someone else's draft → 404 on detail and missing from the list), review on a draft/archived book → 400, `top-rated`, `reviews` GET/POST, duplicate review → 409/400, self-review → 400.
   - **Filtering/search/ordering/pagination:** each filter param, combined filters, invalid filter value → 400, `page_size` capped at 100, out-of-range page → 404 in the uniform format.
   - **Semantic search:** with hand-made vectors (e.g. book A = `[1,0,0…]`, book B = `[0,1,0…]`), the query closest to A ranks A first; filters combine with ranking; missing/too-short `q` → 400; books without an embedding are excluded; provider failure → 503 or keyword fallback; saving a book re-embeds only when the source text changed; `reembed_books` fills missing embeddings.
   - **Recommendations:** happy path with `mock_claude`; a hallucinated `book_id` is dropped and the list is filled up; already-reviewed and own books never appear; cold start → `popular` without calling Claude; timeout/invalid output → `similarity_fallback` with 200; the cache is hit on the second call and invalidated after a new review.
@@ -342,7 +341,7 @@ bookapi/
   3. POST a review → 201. POST it again → 409 in the uniform format.
   4. PATCH someone else's review → 403. Request with no token → 401.
   5. A reader applies via `POST /author-applications/` → 201, an admin approves it → 200, and `/users/me/` now shows `is_author: true`.
-  6. An author creates a book (it's a `draft`, others get 404 on it), publishes it via `set-status` → 200; an admin's `set-status` → 403. Logout (blacklist) → refreshing that token gives 401.
+  6. An author creates a book (it's a `draft`, others get 404 on it), publishes it via `set-status` → 200; an admin archives it via `set-status` → 200; another author's `set-status` → 403. Logout (blacklist) → refreshing that token gives 401.
   7. `GET /search/semantic/?q=a slow-burn romance set in Victorian London&min_rating=3` → relevant books first, each with a `score`.
   8. `GET /books/{id}/similar/` → books of a similar kind.
   9. As a seeded user with clear tastes, `GET /recommendations/` → `mode: "llm"` with reasons that mention their liked books. Call it again → served from the cache. Post a new review → the next call is regenerated.
