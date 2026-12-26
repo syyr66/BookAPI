@@ -1,5 +1,3 @@
-from decimal import Decimal
-
 from django.core.validators import MaxValueValidator, MinValueValidator
 from django.db import models
 from django.db.models import Avg, Count, Prefetch
@@ -47,7 +45,6 @@ class Book(models.Model):
     author = models.ForeignKey(AuthorProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name="books")
     isbn = models.CharField(max_length=13, unique=True, validators=[validate_isbn])
     pub_date = models.DateField(blank=True, null=True, validators=[validate_pub_date])
-    price = models.DecimalField(max_digits=8, decimal_places=2, validators=[MinValueValidator(Decimal(0))])
     status = models.CharField(max_length=30, choices=StatusChoices, default=StatusChoices.AVAILABLE)
     genres = models.ManyToManyField(Genre, related_name="books", blank=True)
     # The publisher's blurb: the main input for semantic search and recommendations.
@@ -60,18 +57,6 @@ class Book(models.Model):
 
     class Meta:
         ordering = ["-created_at", "id"]
-        constraints = [
-            models.CheckConstraint(
-                condition=models.Q(price__gte=0),
-                name="book_price_non_negative",
-            ),
-            # Free books are fine, but only while they are not on sale.
-            # BookWriteSerializer.validate() checks the same rule to return a clear 400 first.
-            models.CheckConstraint(
-                condition=~models.Q(status="available") | models.Q(price__gt=0),
-                name="book_available_has_positive_price",
-            ),
-        ]
 
     def __str__(self):
         author = self.author if self.author else "Unknown author"

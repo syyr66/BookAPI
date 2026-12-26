@@ -1,6 +1,5 @@
 import random
 from datetime import timedelta
-from decimal import Decimal
 from itertools import count
 
 import factory
@@ -86,7 +85,6 @@ class BookFactory(DjangoModelFactory):
         ),
         end_date="today",
     )
-    price = factory.LazyFunction(lambda: Decimal(random.randint(100, 10_000)) / 100)
 
     class Params:
         out_of_stock = factory.Trait(status=Book.StatusChoices.OUT_OF_STOCK)

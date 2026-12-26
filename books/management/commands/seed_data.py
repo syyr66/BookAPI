@@ -1,7 +1,6 @@
 import json
 import random
 from datetime import date
-from decimal import Decimal
 from pathlib import Path
 
 from django.conf import settings
@@ -134,7 +133,6 @@ class Command(BaseCommand):
                 author=profiles[entry["author"]],
                 isbn=demo_isbn(n),
                 pub_date=date(entry["year"], 1, 1),
-                price=Decimal(entry["price"]),
                 status=(
                     Book.StatusChoices.OUT_OF_STOCK
                     if self.rng.random() < OUT_OF_STOCK_SHARE

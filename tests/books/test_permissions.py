@@ -55,7 +55,6 @@ def book_update_payload():
             "author": book.author_id,
             "isbn": book.isbn,
             "pub_date": book.pub_date.isoformat(),
-            "price": "100.00",
             "description": (
                 "This is an updated description of the book, "
                 "used for testing update permissions."

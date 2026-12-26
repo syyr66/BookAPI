@@ -12,7 +12,7 @@ class GenreAdmin(admin.ModelAdmin):
 
 @admin.register(Book)
 class BookAdmin(admin.ModelAdmin):
-    list_display = ("title", "author", "isbn", "price", "status", "pub_date", "created_at")
+    list_display = ("title", "author", "isbn", "status", "pub_date", "created_at")
     list_filter = ("status", "genres", "pub_date")
     search_fields = ("title", "isbn", "author__name", "author__surname")
     list_select_related = ("author",)

@@ -1,5 +1,4 @@
 from datetime import date, timedelta
-from decimal import Decimal
 
 import pytest
 from django.utils import timezone
@@ -100,7 +99,7 @@ class TestBookReadSerializers:
 
         data = BookListSerializer(Book.objects.with_ratings().get(pk=book.pk)).data
 
-        assert set(data) == {"id", "title", "author", "price", "status", "genres", "avg_rating", "reviews_count"}
+        assert set(data) == {"id", "title", "author", "status", "genres", "avg_rating", "reviews_count"}
         assert data["author"] == {"id": wells.pk, "name": "H. G.", "surname": "Wells"}
         assert data["genres"] == ["science-fiction"]
         assert data["avg_rating"] == "4.5"
@@ -207,7 +206,7 @@ class TestBookWriteSerializer:
 
     # --- field validation ---
 
-    @pytest.mark.parametrize("field", ["title", "author", "isbn", "price", "description"])
+    @pytest.mark.parametrize("field", ["title", "author", "isbn", "description"])
     def test_required_fields(self, staff, wells, scifi, context, field):
         assert set(write(staff, context, book_payload_without(wells, field)).errors) == {field}
 
@@ -257,10 +256,6 @@ class TestBookWriteSerializer:
     def test_description_outside_the_limits_is_rejected(self, staff, wells, scifi, context, description):
         assert "description" in write(staff, context, book_payload(wells, description=description)).errors
 
-    def test_negative_price_has_a_custom_message(self, staff, wells, scifi, context):
-        errors = write(staff, context, book_payload(wells, price="-1.00", status="out_of_stock")).errors
-        assert errors["price"] == ["Price cannot be negative."]
-
     def test_future_pub_date_is_rejected(self, staff, wells, scifi, context):
         tomorrow = (timezone.localdate() + timedelta(days=1)).isoformat()
         assert "pub_date" in write(staff, context, book_payload(wells, pub_date=tomorrow)).errors
@@ -270,18 +265,6 @@ class TestBookWriteSerializer:
 
     # --- object-level rules (non_field_errors) ---
 
-    @pytest.mark.parametrize(("status", "valid"), [("available", False), ("out_of_stock", True), ("in_repair", True)])
-    def test_only_unavailable_books_may_be_free(self, staff, wells, scifi, context, status, valid):
-        errors = write(staff, context, book_payload(wells, price="0.00", status=status)).errors
-        if valid:
-            assert errors == {}
-        else:
-            assert errors["non_field_errors"] == ["A book with status == 'available' must have a price greater than 0."]
-
-    def test_omitted_status_counts_as_available(self, staff, wells, scifi, context):
-        data = {**book_payload_without(wells, "status"), "price": "0.00"}
-        assert "non_field_errors" in write(staff, context, data).errors
-
     def test_pub_date_cannot_be_before_the_authors_birth(self, staff, wells, scifi, context):
         errors = write(staff, context, book_payload(wells, pub_date="1850-01-01")).errors
         assert errors["non_field_errors"] == ["Publication date cannot be earlier than the author's birth date."]
@@ -290,14 +273,10 @@ class TestBookWriteSerializer:
         homer = AuthorProfileFactory(birth_date=None)
         assert write(staff, context, book_payload(homer, pub_date="1488-01-01")).errors == {}
 
-    def test_both_object_rules_are_reported_together(self, staff, wells, scifi, context):
-        errors = write(staff, context, book_payload(wells, pub_date="1850-01-01", price="0")).errors
-        assert len(errors["non_field_errors"]) == 2
-
     # --- partial update ---
 
     def test_partial_update_changes_only_the_sent_fields(self, staff, wells, context):
-        book = BookFactory(author=wells, title="Old title", price=Decimal("5.00"))
+        book = BookFactory(author=wells, title="Old title", isbn="9780306406157")
         serializer = write(staff, context, {"title": "New title"}, instance=book, partial=True)
         assert serializer.errors == {}
 
@@ -305,7 +284,7 @@ class TestBookWriteSerializer:
         book.refresh_from_db()
 
         assert book.title == "New title"
-        assert book.price == Decimal("5.00")
+        assert book.isbn == "9780306406157"
 
     def test_updating_genres_replaces_them(self, staff, wells, scifi, context):
         book = BookFactory(author=wells, genres=[GenreFactory(name="Horror")])
@@ -326,13 +305,6 @@ class TestBookWriteSerializer:
         book = BookFactory(author=wells, isbn="9781861972712")
         errors = write(staff, context, {"isbn": "978-0306406157"}, instance=book, partial=True).errors
         assert errors["isbn"] == ["ISBN must be unique."]
-
-    def test_partial_update_checks_rules_against_the_stored_book(self, staff, wells, context):
-        book = BookFactory(author=wells, status=Book.StatusChoices.OUT_OF_STOCK, price=Decimal("0"), pub_date=None)
-        errors = write(staff, context, {"status": "available"}, instance=book, partial=True).errors
-        assert "non_field_errors" in errors
-
-        assert write(staff, context, {"status": "available", "price": "5.00"}, instance=book, partial=True).errors == {}
 
     def test_partial_update_checks_pub_date_against_the_stored_author(self, staff, wells, context):
         book = BookFactory(author=wells)

@@ -1,37 +1,13 @@
 from datetime import timedelta
-from decimal import Decimal
 
 import pytest
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
-from books.models import Book
 from tests.factories import BookFactory, GenreFactory, ReviewFactory
 
 pytestmark = pytest.mark.django_db
-
-AVAILABLE = Book.StatusChoices.AVAILABLE
-OUT_OF_STOCK = Book.StatusChoices.OUT_OF_STOCK
-IN_REPAIR = Book.StatusChoices.IN_REPAIR
-
-
-@pytest.mark.parametrize(
-    ("status", "price"),
-    [(AVAILABLE, "0.01"), (OUT_OF_STOCK, "0"), (IN_REPAIR, "0"), (AVAILABLE, "999999.99")],
-)
-def test_price_constraints_accept(status, price):
-    BookFactory(status=status, price=Decimal(price))
-
-
-@pytest.mark.parametrize(
-    ("status", "price"),
-    [(AVAILABLE, "0"), (OUT_OF_STOCK, "-0.01"), (AVAILABLE, "-5")],
-)
-def test_price_constraints_reject(status, price):
-    with pytest.raises(IntegrityError), transaction.atomic():
-        BookFactory(status=status, price=Decimal(price))
-
 
 @pytest.mark.parametrize("rating", [1, 5])
 def test_rating_in_range_is_accepted(rating):
@@ -59,13 +35,12 @@ def test_isbn_is_unique():
 def test_model_validators_run_on_full_clean():
     book = BookFactory.build(
         author=None,
-        price=Decimal("-1"),
         pub_date=timezone.localdate() + timedelta(days=1),
         isbn="123",
     )
     with pytest.raises(ValidationError) as exc:
         book.full_clean()
-    assert {"price", "pub_date", "isbn"} <= set(exc.value.message_dict)
+    assert {"pub_date", "isbn"} <= set(exc.value.message_dict)
 
 
 def test_description_is_optional():

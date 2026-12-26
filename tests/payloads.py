@@ -20,7 +20,6 @@ def book_payload(author, /, **overrides):
             ), 
             end_date="today"
         ).isoformat(),
-        "price": "7.99",
         "status": "available",
         "genres": ["science-fiction"],
         "description": BLURB,

@@ -40,7 +40,6 @@ class BookListSerializer(serializers.ModelSerializer):
             'id',
             'title',
             'author',
-            'price',
             'status', 
             'genres',
             'avg_rating',
@@ -67,7 +66,6 @@ class BookDetailSerializer(serializers.ModelSerializer):
             'author',
             'isbn',
             'pub_date',
-            'price',
             'status',
             'genres',
             'description',
@@ -98,7 +96,6 @@ class BookWriteSerializer(serializers.ModelSerializer):
             'author',
             'isbn',
             'pub_date',
-            'price',
             'status',
             'genres',
             'description',
@@ -114,11 +111,6 @@ class BookWriteSerializer(serializers.ModelSerializer):
             'title': {
                 'error_messages': {
                     'blank': 'Title cannot be an empty string.'
-                }
-            },
-            'price': {
-                'error_messages': {
-                    'min_value': 'Price cannot be negative.'
                 }
             },
             # The model allows a blank blurb (rows created before descriptions existed),
@@ -201,14 +193,6 @@ class BookWriteSerializer(serializers.ModelSerializer):
 
     def validate(self, attrs):
         errors = []
-
-        # Check available book has price > 0
-        price = self._get(attrs, 'price')
-        status = self._get(attrs, 'status', Book.StatusChoices.AVAILABLE)
-
-        if status == Book.StatusChoices.AVAILABLE and (price is None or price <= 0):
-            errors.append("A book with status == 'available' must have a price greater than 0.")
-
 
         # Check pub_date is after author.birth_date
         pub_date = self._get(attrs, 'pub_date')
