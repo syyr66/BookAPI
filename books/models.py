@@ -37,15 +37,15 @@ class BookQuerySet(models.QuerySet):
 
 class Book(models.Model):
     class StatusChoices(models.TextChoices):
-        AVAILABLE = ('available', "Available")
-        OUT_OF_STOCK = ('out_of_stock', "Out of stock")
-        IN_REPAIR = ('in_repair', "In repair")
+        DRAFT = ('draft', "Draft")
+        PUBLISHED = ('published', "Published")
+        ARCHIVED = ('archived', "Archived")
 
     title = models.CharField(max_length=250, db_index=True)
     author = models.ForeignKey(AuthorProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name="books")
     isbn = models.CharField(max_length=13, unique=True, validators=[validate_isbn])
     pub_date = models.DateField(blank=True, null=True, validators=[validate_pub_date])
-    status = models.CharField(max_length=30, choices=StatusChoices, default=StatusChoices.AVAILABLE)
+    status = models.CharField(max_length=30, choices=StatusChoices, default=StatusChoices.DRAFT)
     genres = models.ManyToManyField(Genre, related_name="books", blank=True)
     # The publisher's blurb: the main input for semantic search and recommendations.
     # Full book texts are never stored.

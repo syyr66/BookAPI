@@ -22,7 +22,7 @@ READERS = 40  # casual readers with random reviews
 MAX_REVIEWS_PER_BOOK = 5
 TASTE_LOVED_REVIEWS = 6  # per taste reader: books in loved genres, rated 4-5
 TASTE_DISLIKED_REVIEWS = 3  # per taste reader: books in disliked genres, rated 1-2
-OUT_OF_STOCK_SHARE = 0.1
+ARCHIVED_SHARE = 0.05  # the rest are published; drafts would be invisible in a demo
 
 
 def demo_isbn(n: int) -> str:
@@ -43,7 +43,7 @@ class Command(BaseCommand):
     def add_arguments(self, parser):
         parser.add_argument("--clear", action="store_true", help="Delete previously seeded data before seeding.")
         parser.add_argument("--clear-only", action="store_true", help="Delete previously seeded data and exit.")
-        parser.add_argument("--seed", type=int, help="Random seed, for reproducible reviews and stock status.")
+        parser.add_argument("--seed", type=int, help="Random seed, for reproducible reviews and archived books.")
         parser.add_argument(
             "--allow-prod",
             action="store_true",
@@ -134,9 +134,9 @@ class Command(BaseCommand):
                 isbn=demo_isbn(n),
                 pub_date=date(entry["year"], 1, 1),
                 status=(
-                    Book.StatusChoices.OUT_OF_STOCK
-                    if self.rng.random() < OUT_OF_STOCK_SHARE
-                    else Book.StatusChoices.AVAILABLE
+                    Book.StatusChoices.ARCHIVED
+                    if self.rng.random() < ARCHIVED_SHARE
+                    else Book.StatusChoices.PUBLISHED
                 ),
                 description=entry["description"],
             )

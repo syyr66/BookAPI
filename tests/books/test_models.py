@@ -5,6 +5,7 @@ from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from books.models import Book
 from tests.factories import BookFactory, GenreFactory, ReviewFactory
 
 pytestmark = pytest.mark.django_db
@@ -47,6 +48,12 @@ def test_description_is_optional():
     BookFactory.build(description="", author=None).full_clean()
 
 
+def test_new_book_is_a_draft():
+    # Not BookFactory: it sets its own status.
+    book = Book.objects.create(title="Dracula", isbn="9780306406157")
+    assert book.status == Book.StatusChoices.DRAFT
+
+
 def test_book_genres_m2m():
     fantasy, horror = GenreFactory(name="Fantasy"), GenreFactory(name="Horror")
     book = BookFactory(genres=[fantasy, horror])
@@ -56,8 +63,8 @@ def test_book_genres_m2m():
 
 def test_str():
     book = BookFactory(title="Dracula", author__name="Bram", author__surname="Stoker")
-    assert str(book) == "Dracula (Bram Stoker): Available"
-    assert str(BookFactory.build(title="Anon", author=None)) == "Anon (Unknown author): Available"
+    assert str(book) == "Dracula (Bram Stoker): Published"
+    assert str(BookFactory.build(title="Anon", author=None)) == "Anon (Unknown author): Published"
     assert str(GenreFactory(name="Poetry")) == "Poetry"
     review = ReviewFactory(target_book=book, reviewer__username="ann", comment="A truly chilling classic novel.")
     assert str(review) == '"ann" on "Dracula" | A truly chillin...'

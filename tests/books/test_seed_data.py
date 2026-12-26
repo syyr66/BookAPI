@@ -1,3 +1,4 @@
+from collections import Counter
 from io import StringIO
 
 import pytest
@@ -46,6 +47,13 @@ def test_seeds_the_catalogue():
         assert book.genres.exists()
         assert book.author.user.email.endswith(f"@{SEED_EMAIL_DOMAIN}")
         assert book.author.birth_date is None or book.author.birth_date < book.pub_date
+
+
+def test_most_books_are_published_and_some_archived():
+    seed()
+    statuses = Counter(Book.objects.values_list("status", flat=True))
+    assert set(statuses) == {Book.StatusChoices.PUBLISHED, Book.StatusChoices.ARCHIVED}
+    assert statuses[Book.StatusChoices.PUBLISHED] > statuses[Book.StatusChoices.ARCHIVED]
 
 
 def test_seeded_users_cannot_log_in():

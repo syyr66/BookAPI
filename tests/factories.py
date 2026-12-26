@@ -85,9 +85,12 @@ class BookFactory(DjangoModelFactory):
         ),
         end_date="today",
     )
+    # Explicit: the model default is draft, which only the author and staff may see.
+    status = Book.StatusChoices.PUBLISHED
 
     class Params:
-        out_of_stock = factory.Trait(status=Book.StatusChoices.OUT_OF_STOCK)
+        draft = factory.Trait(status=Book.StatusChoices.DRAFT)
+        archived = factory.Trait(status=Book.StatusChoices.ARCHIVED)
 
     @factory.post_generation
     def genres(self, create, extracted, **kwargs):

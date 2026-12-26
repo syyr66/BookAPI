@@ -147,13 +147,13 @@ class TestBookWriteSerializer:
         assert write(wells_user, context, book_payload(wells)).errors == {}
 
     def test_optional_fields_can_be_omitted(self, staff, wells, context):
-        serializer = write(staff, context, book_payload_without(wells, "pub_date", "status", "genres"))
+        serializer = write(staff, context, book_payload_without(wells, "pub_date", "genres"))
         assert serializer.errors == {}
 
         book = serializer.save()
 
         assert book.pub_date is None
-        assert book.status == Book.StatusChoices.AVAILABLE
+        assert book.status == Book.StatusChoices.DRAFT
         assert not book.genres.exists()
 
     def test_read_only_fields_are_ignored(self, staff, wells, scifi, context):
@@ -161,6 +161,21 @@ class TestBookWriteSerializer:
         book = serializer.save()
         assert book.pk != 10**9
         assert book.created_at.year != 2000
+
+    def test_status_is_ignored_on_create(self, staff, wells, scifi, context):
+        serializer = write(staff, context, book_payload(wells, status="published"))
+        assert serializer.errors == {}
+        assert serializer.save().status == Book.StatusChoices.DRAFT
+
+    def test_status_is_ignored_on_update(self, staff, wells, context):
+        book = BookFactory(author=wells, draft=True)
+        serializer = write(staff, context, {"status": "published"}, instance=book, partial=True)
+        assert serializer.errors == {}
+
+        serializer.save()
+        book.refresh_from_db()
+
+        assert book.status == Book.StatusChoices.DRAFT
 
     # --- author rules ---
 
