@@ -1,7 +1,7 @@
 # BookAPI — Development Plan (from current state to production-ready)
 
 ## Context
-A pet project to practise junior Django/DRF topics: ModelSerializer, custom validation, ModelViewSet, router, `@action`, registration, JWT auth, custom permissions, django-filter filtering, search, ordering, pagination, a uniform error format with correct status codes, and pytest testing. The domain is a book store API. Models exist in [books/models.py](../books/models.py): `AuthorProfile`, `User(AbstractUser)` (with an optional `author_profile` and an `is_author` property), `Book` (with ISBN and pub_date validators and a status enum) and `Review` (one per user per book). There is also a basic `BookViewSet` and a router.
+A pet project to practise junior Django/DRF topics: ModelSerializer, custom validation, ModelViewSet, router, `@action`, registration, JWT auth, custom permissions, django-filter filtering, search, ordering, pagination, a uniform error format with correct status codes, and pytest testing. The domain is a **book review portal**: authors publish their books, readers rate and review them, and the catalogue offers semantic search and recommendations. There is no shop, so books have no price or stock. *(It started as a book store API; `price` and the stock-style `status` were dropped in Phase 3, see "Publication status" below.)* Models exist in [books/models.py](../books/models.py): `AuthorProfile`, `User(AbstractUser)` (with an optional `author_profile` and an `is_author` property), `Book` (with ISBN and pub_date validators and a publication status) and `Review` (one per user per book). There is also a basic `BookViewSet` and a router.
 
 **New requirements:** semantic (meaning-based) search over the catalogue, and personalised book recommendations powered by Claude. Neither needs the full text of books: semantic search runs on metadata plus a short description/blurb per book, and recommendations build on the user's ratings and reviews.
 
@@ -24,7 +24,7 @@ bookapi/
 │   ├── settings/ base.py · dev.py · prod.py · test.py
 │   ├── urls.py                 # /admin/, /api/v1/, /api/schema/, /api/docs/
 │   └── wsgi.py / asgi.py
-├── users/                      # User, AuthorProfile, registration, JWT, /me
+├── users/                      # User, AuthorProfile, AuthorApplication, registration, JWT, /me
 │   ├── models.py serializers.py views.py urls.py permissions.py admin.py
 ├── books/                      # Book, Genre, Review, catalogue endpoints
 │   ├── models.py validators.py serializers.py views.py urls.py
@@ -52,9 +52,9 @@ bookapi/
 | Role | How it's determined | Can do |
 |---|---|---|
 | Anonymous | no token | read books, authors, genres, reviews; semantic search; register; obtain a token |
-| Reader | authenticated user | + create/edit/delete **own** reviews, view/edit own profile, get recommendations |
-| Author | `user.is_author` (has `author_profile`) | + edit **own** books and own AuthorProfile; can't review own books |
-| Admin/staff | `is_staff` | full CRUD on everything; change book status; link users to author profiles; trigger re-embedding |
+| Reader | authenticated user | + create/edit/delete **own** reviews, view/edit own account (`users/me/`), apply to become an author, get recommendations |
+| Author | `user.is_author` (has `author_profile`) | + create/edit/delete **own** books, see own drafts, publish/archive own books (`set-status`, the only way to change the status), edit own AuthorProfile; can't review own books |
+| Admin/staff | `is_staff` | full CRUD on everything and sees all drafts, but doesn't change a book's status (only its author does); approve/reject author applications; link users to author profiles; trigger re-embedding |
 
 ### Endpoint map (`/api/v1/`)
 | Endpoint | Methods | Notes |
@@ -62,12 +62,14 @@ bookapi/
 | `auth/register/` | POST | 201 + user data (no password) |
 | `auth/token/` · `auth/token/refresh/` · `auth/token/blacklist/` | POST | SimpleJWT; blacklist = logout |
 | `users/me/` | GET, PATCH | `@action(detail=False)` on `UserViewSet` |
+| `author-applications/` · `author-applications/{id}/` | GET, POST | authenticated; users see only their own, staff see all |
+| `author-applications/{id}/approve/` · `author-applications/{id}/reject/` | POST | `@action`, admin only; approving creates and links the `AuthorProfile` |
 | `authors/` | CRUD | ModelViewSet; write = admin; author may PATCH own |
 | `authors/{id}/books/` | GET | `@action(detail=True)`, paginated |
 | `genres/` | CRUD | write = admin; lookup by `slug` |
-| `books/` | CRUD | filter/search/order/paginate; write = admin or the book's author |
+| `books/` | CRUD | filter/search/order/paginate; write = admin or the book's author; drafts are visible only to their author and staff |
 | `books/{id}/reviews/` | GET, POST | `@action(detail=True, methods=[get, post])` |
-| `books/{id}/set-status/` | POST | `@action`, admin only, validates transition |
+| `books/{id}/set-status/` | POST | `@action`, the book's author only; body `{"status": "published"}`; validates the transition and the publishing rule |
 | `books/top-rated/` | GET | `@action(detail=False)`, annotated avg rating |
 | `books/{id}/similar/` | GET | `@action(detail=True)`, nearest neighbours by embedding |
 | `search/semantic/` | GET | `?q=...` + all `BookFilter` params; paginated; anonymous allowed |
@@ -76,30 +78,11 @@ bookapi/
 
 ---
 
-## Phase 0 — Project hygiene & foundations
-1. `git init`. Add a `.gitignore` covering venv, `__pycache__`, `db.sqlite3`, `.env`, `.coverage` and `htmlcov`. Commit the current state as the baseline.
-2. In the venv, run `pip uninstall django-rest-framework` (the fake package), then install the real packages:
-   `djangorestframework djangorestframework-simplejwt django-filter django-countries django-environ drf-spectacular psycopg[binary] pgvector`
-   and the dev tools: `pytest pytest-django pytest-cov factory-boy ruff pre-commit`.
-   Pin them in `requirements/{base,dev,prod}.txt`. (The AI packages, `voyageai`/`sentence-transformers` and `anthropic`, are added in Phases 8 and 9.)
-3. **Use PostgreSQL from the start, not SQLite.** Semantic search needs the pgvector extension, and switching databases later means another migration reset. Add a minimal `docker-compose.yml` with only a `db` service using the `pgvector/pgvector:pg16` image, and run Django locally against it. The full `web` service comes in Phase 12.
-4. Settings:
-   - Add `rest_framework`, `rest_framework_simplejwt.token_blacklist`, `django_filters` and `drf_spectacular` to `INSTALLED_APPS`.
-   - Set `AUTH_USER_MODEL = "users.User"`.
-   - Move SECRET_KEY, DEBUG, ALLOWED_HOSTS and DATABASE_URL into `.env` using django-environ, and commit a `.env.example`.
-5. Create a `users` app and move `User` and `AuthorProfile` into it. Accounts are a separate concern from the catalogue, and this is the cheapest moment to do it, because we're resetting migrations anyway.
-6. **Reset migrations.** Delete `db.sqlite3` and `books/migrations/000*.py`, then run `makemigrations users books` and `migrate` against Postgres. A custom user model must be in the very first migration; that's why the reset is needed.
-7. Register all models in the admin (`list_display`, `search_fields`, `list_filter`). Use `UserAdmin` for `User`. Create a superuser.
-8. Use `/api/v1/` as the URL prefix and include `users.urls` and `books.urls` under it.
-9. Dev tooling: ruff (config in `pyproject.toml`) with a local pre-commit hook, and **django-silk** for profiling requests and SQL. Silk is installed only from `requirements/dev.txt` and loads only when `DEBUG=True` and `ENABLE_SILK=True`. It is never loaded under pytest, because it writes its own rows on every request and would break query-count tests. Access is staff-only, since silk stores full request bodies, passwords included. It moves into `settings/dev.py` when the settings are split in Phase 12.
-
-✅ Done when: `python manage.py check` is clean, the admin works on Postgres, and `GET /api/v1/books/` returns `[]`.
-
 ## Phase 1 — Domain model refinement
 - **Add a `Genre`** model (`name`, unique `slug`) and a `Book.genres` M2M field. This gives filtering practice on M2M and `SlugRelatedField` practice.
 - **Add `Book.description`** (`TextField`, the publisher's blurb, a paragraph or two). This is the main input for semantic search and recommendations; full book texts are **not** stored.
 - **Review.rating:** consider `PositiveSmallIntegerField` with 1–5 validators instead of `Decimal(3,2)` (a simpler UX). Either works. Keep a DB `CheckConstraint` for the range alongside the existing `UniqueConstraint`.
-- Add a DB `CheckConstraint(price >= 0)` on Book. Validators alone don't protect the DB.
+- ~~Add a DB `CheckConstraint(price >= 0)` on Book.~~ Dropped together with `price` in Phase 3. The lesson stays: validators alone don't protect the DB, so constraints that matter live in `Meta.constraints` (e.g. the review rating range).
 - Add `Meta.ordering` to Review (`-created_at`). Add `db_index` on `Book.title`. Remove the unused `ValidationError` import.
 - Write a `seed_data` management command. You'll need it to see filtering, pagination, semantic search and recommendations working.
   - **Descriptions must be realistic.** Lorem ipsum blurbs make semantic search look broken. The catalogue comes from a hand-written JSON fixture, `books/demo_data/seed_catalogue.json`: ~77 public-domain classics by ~60 authors across 10 genres, each with its own blurb, so queries like "cozy mystery in a small village" have something to find. There are no Faker filler books, because their blurbs would pollute search results.
@@ -120,7 +103,7 @@ bookapi/
   - `validate_isbn` should normalize the value (strip hyphens and spaces), then validate the ISBN-13 **checksum**, not just its length.
   - `validate_title` strips whitespace and rejects empty strings.
   - `validate_description` strips whitespace and enforces a sensible length (e.g. 50–2000 characters).
-  - Object-level `validate()`: a book with status `available` must have `price > 0`, and `pub_date` can't be before the author's… (pick a rule). Show an example with `non_field_errors`.
+  - Object-level `validate()`: `pub_date` can't be before the author's birth date. Show an example with `non_field_errors`. *(The original rule, "an `available` book must have `price > 0`", went away with `price`; the publishing rule in Phase 3 replaces it.)*
   - An author (non-staff) may only create books for their own `author_profile`. Enforce this in `validate_author` using `self.context["request"]`.
 - `ReviewSerializer`:
   - `reviewer = HiddenField(default=CurrentUserDefault())`, plus a read-only `reviewer_username`. `target_book` is set from the URL in `perform_create`.
@@ -133,11 +116,30 @@ bookapi/
   - `get_queryset()` uses `select_related("author")`, `prefetch_related("genres")` and `.annotate(avg_rating=Avg("reviews__rating"), reviews_count=Count("reviews", distinct=True))`. This avoids N+1 queries.
   - Actions:
     - `reviews` (GET: paginated list; POST: create)
-    - `set_status` (POST, admin; validates the new status with a tiny serializer)
+    - `set_status` (POST, **the book's author only**), see "Publication status" below.
     - `top_rated` (detail=False: books with ≥N reviews, ordered by avg_rating)
 - `AuthorProfileViewSet` (+ `books` action), `GenreViewSet` (`lookup_field="slug"`), and `ReviewViewSet` (no `create`; creation goes through the book action). Use the mixins `List/Retrieve/Update/Destroy` + `GenericViewSet`. This is good practice composing mixins instead of using a full ModelViewSet.
 - Use a `DefaultRouter` per app; set `url_path="set-status"` / `"top-rated"` on the actions so the URLs use hyphens.
 - Check every route in the browsable API.
+- **Permissions are pulled forward from Phase 5.** DRF allows everything by default, so every write endpoint ships with its permission class in the same commit: the global `IsAuthenticatedOrReadOnly` default, `IsBookAuthorOrAdmin`, `IsBookAuthor` (set-status), `IsOwnerOrReadOnly` (reviews) and `IsAdminOrOwnProfile`/`IsAdminOrReadOnly` (authors, genres). Phase 5 then only adds what depends on JWT (401 vs 403).
+
+### Publication status (replaces `price` and the stock status)
+- **Remove `Book.price`** and both price constraints. A review portal has nothing to sell.
+- **`Book.status`** becomes the book's publication lifecycle:
+
+  | Status | Meaning |
+  |---|---|
+  | `draft` (default) | the author is still preparing it; visible only to its author and staff |
+  | `published` | in the catalogue: can be reviewed, appears in search, top-rated and recommendations |
+  | `archived` | withdrawn: still readable with its old reviews, but no new reviews and not in search/recommendations |
+
+- **Allowed transitions:** `draft → published`, `published → archived`, `archived → published`. Nothing goes back to `draft` once it has been public, since it may already have reviews. The same status again is a no-op (200). A forbidden transition is a 400 validation error for now; Phase 7 turns it into a 409 `InvalidStatusTransition`.
+- **Publishing rule:** a book can only become `published` if it has a description (it already must, via the API) and **at least one genre**. These are exactly what semantic search needs. A DB `CheckConstraint` can't see M2M rows, so this rule lives in the serializer only.
+- **`set-status`:** `POST /books/{id}/set-status/` with `{"status": "published"}` in the body (not in the URL: it's data, and a body field gives a clear 400). Only the book's author (`IsBookAuthor`, no staff bypass). `BookStatusSerializer` (`fields = ("status",)`, `required=True`) checks the transition and the publishing rule.
+- **`BookWriteSerializer`:** `status` is read-only. New books start as `draft`, and `set-status` is the only way to change it, so even staff editing a book through PATCH can't publish it.
+- **Visibility:** `BookQuerySet.visible_to(user)`: staff see everything; everyone else sees `published` + `archived` books plus their own drafts. `BookViewSet.get_queryset()` applies it for every action, so someone else's draft is a 404 (not a 403) and doesn't leak that it exists.
+- **Reviews** can only be created for `published` books (`ReviewSerializer.validate()`). `top-rated`, semantic search, `similar/` and recommendations use `published` books only.
+- `seed_data` publishes the whole demo catalogue and archives a small share, so archived books appear in the demo.
 
 ## Phase 4 — Registration & JWT authentication
 - In `users`:
@@ -152,19 +154,38 @@ bookapi/
 - `REST_FRAMEWORK["DEFAULT_AUTHENTICATION_CLASSES"]` = JWT, plus Session (only so the browsable API works in dev).
 - `UserViewSet` with a `me` action (GET/PATCH via `UserSerializer`, with `email` and `username` editable and `is_author` read-only).
 
+## Phase 4.5 — Author applications
+**Concept:** having an `author_profile` *is* the author role, so users can't create one themselves. A reader applies, an admin reviews the application, and approval creates the profile and links it to the user. Admins can still create profiles directly through `POST /authors/` (e.g. for classic authors with no account).
+
+- **Model `AuthorApplication`** (in `users`):
+  - `user` (FK, `related_name="author_applications"`), the requested profile data (`name`, `surname`, `birth_date`, `origin_country`, `quote`, same rules as `AuthorProfile`) and `message` (why they are applying).
+  - `status`: `pending` (default) / `approved` / `rejected`. Set by the server only.
+  - `rejection_reason`, `reviewed_by` (FK to `User`, `SET_NULL`), `reviewed_at`, `created_at`.
+  - A conditional `UniqueConstraint(fields=["user"], condition=Q(status="pending"))`: one open application per user. A rejected user may apply again, and the old applications stay as history.
+- **`AuthorApplicationViewSet`** (`Create/List/Retrieve` mixins + `GenericViewSet`, no PATCH or DELETE):
+  - `get_queryset()`: staff see everything, everyone else only their own, so someone else's application is a 404.
+  - Create: `IsAuthenticated`; `user` comes from the request, never from the body. A user who is already an author or already has a pending application gets a 400.
+  - `approve` and `reject` (POST, `IsAdminUser`): `reject` requires a `rejection_reason`. `approve` optionally accepts an existing `author_profile` id that isn't linked to anyone, so the admin can avoid creating a duplicate profile.
+- **Transitions:** only `pending → approved` and `pending → rejected`; both are final. Reviewing an application twice is a 400 for now; Phase 7 turns it into a 409 `InvalidStatusTransition`.
+- **Approval is one transaction:** put it in a service function (`users/services.py`) under `transaction.atomic()`. Lock the application and the user with `select_for_update()`, re-check that it is still `pending` and that the user has no profile, then create or pick the profile, link it and save the review fields. Without the lock, two admins approving at once could create two profiles.
+- **JWT gotcha:** an `is_author` claim issued before approval stays stale, and refreshing copies it from the old refresh token. Permissions must check `request.user` in the DB; clients should read `is_author` from `/users/me/`.
+- **Django admin:** register the model with a `status` filter. Keep `status` read-only there, so nobody marks an application approved without creating the profile.
+
+✅ Done when: a reader applies, an admin approves, and the same user can immediately create a book with their existing token.
+
 ## Phase 5 — Custom permissions
 `core/permissions.py` + `books/permissions.py`:
 - `IsAdminOrReadOnly`: `SAFE_METHODS` for everyone, writes only for `is_staff`. Use it for genres and authors.
 - `IsOwnerOrReadOnly` (`has_object_permission`: `obj.reviewer == request.user`) or admin. Use it for reviews.
-- `IsBookAuthorOrAdmin`: create needs `is_author` or staff, and object writes need `obj.author_id == request.user.author_profile_id` or staff.
-- Use `get_permissions()` to give each action its own permissions (e.g. `set_status` → `IsAdminUser`, `reviews` POST → `IsAuthenticated`).
+- `IsBookAuthorOrAdmin`: create needs `is_author` or staff, and object writes need `obj.author_id == request.user.author_profile_id` or staff. Check `obj.author_id is not None` first: a book without an author must not match a user without a profile (`None == None`).
+- `IsBookAuthor`: like the above but without the staff bypass. Use it for `set_status`.
+- Use `get_permissions()` to give each action its own permissions (e.g. `set_status` → `IsBookAuthor`, `reviews` POST → `IsAuthenticated`).
 - Default to `IsAuthenticatedOrReadOnly` globally.
 - Key point to understand: the difference between 401 and 403. A request with no or invalid credentials gets 401 (JWT sends `WWW-Authenticate`). An authenticated request that isn't allowed gets 403.
 
 ## Phase 6 — Filtering, searching, sorting, pagination
 - `books/filters.py` → `BookFilter(FilterSet)`:
-  - `price_min`/`price_max` (`NumberFilter`, gte/lte)
-  - `status` (`ChoiceFilter`, or `MultipleChoiceFilter` for `?status=available&status=in_repair`)
+  - `status` (`ChoiceFilter`, or `MultipleChoiceFilter` for `?status=published&status=archived`); it filters within what `visible_to(user)` already allows, so it never reveals other people's drafts
   - `author` (id)
   - `genre` (slug, M2M with `distinct=True`)
   - `published_after`/`published_before` (DateFilter)
@@ -172,7 +193,7 @@ bookapi/
   - `min_rating`: filter on the annotated `avg_rating` with a `method=`
   - `has_reviews` (BooleanFilter)
 - `SearchFilter`: `search_fields = ["title", "isbn", "author__name", "author__surname", "genres__name"]`. Try the `^`/`=` prefixes. This keyword search stays; semantic search (Phase 8) is a separate endpoint that reuses `BookFilter`.
-- `OrderingFilter`: `ordering_fields = ["price", "pub_date", "title", "created_at", "avg_rating", "reviews_count"]`, default `-created_at`.
+- `OrderingFilter`: `ordering_fields = ["pub_date", "title", "created_at", "avg_rating", "reviews_count"]`, default `-created_at`.
 - Review filters: `rating`, `min_rating`, `reviewer`; ordering by `rating`/`created_at`.
 - `core/pagination.py` → `StandardPagination(PageNumberPagination)`: `page_size=20`, `page_size_query_param="page_size"`, `max_page_size=100`. Override `get_paginated_response` to return `{count, total_pages, page, page_size, next, previous, results}`. Optionally add a `CursorPagination` for reviews to learn the difference.
 - Set `DEFAULT_FILTER_BACKENDS` and `DEFAULT_PAGINATION_CLASS` globally.
@@ -184,7 +205,7 @@ bookapi/
   ```
   - It calls DRF's `exception_handler` first, then reshapes the response. `code` comes from `exc.get_codes()` / `default_code`.
   - It converts Django `ValidationError` → 400, `Http404`/`ObjectDoesNotExist` → 404, and `IntegrityError` → 409 (e.g. duplicate review, a race on a unique ISBN). Anything unhandled is logged and returns 500 with a generic message (when DEBUG is off).
-- Domain exceptions: `ConflictError(APIException)` with `status_code=409`, `InvalidStatusTransition` (400 or 409), and `UpstreamServiceUnavailable` (503, used in Phases 8–9 when the embeddings provider is down and there is no fallback).
+- Domain exceptions: `ConflictError(APIException)` with `status_code=409`, `InvalidStatusTransition` (409, e.g. `published → draft`; or an author application that was already reviewed; a missing genre on publish stays a 400 validation error), and `UpstreamServiceUnavailable` (503, used in Phases 8–9 when the embeddings provider is down and there is no fallback).
 - JSON `handler404`/`handler500` in `config/urls.py` so non-DRF URLs don't return HTML.
 - Status-code checklist to verify:
   - 200 GET/PATCH, 201 POST, 204 DELETE
@@ -211,7 +232,7 @@ bookapi/
 - **Endpoints:**
   - `GET /api/v1/search/semantic/?q=...`:
     - `q` is required (3–300 chars) → 400 in the uniform format otherwise.
-    - Embed the query, apply `BookFilter` first (genre, price, status…), then `.exclude(embedding=None).annotate(distance=CosineDistance("embedding", query_vec)).order_by("distance")`.
+    - Embed the query, apply `BookFilter` first (genre, year, rating…) on `published` books only, then `.exclude(embedding=None).annotate(distance=CosineDistance("embedding", query_vec)).order_by("distance")`.
     - Optional `max_distance` cut-off so nonsense queries return few results instead of the "least bad" 20.
     - Paginated with `StandardPagination`; each result includes a `score` (`1 - distance`).
     - Provider down → 503 `UpstreamServiceUnavailable` (or fall back to keyword `SearchFilter` and add `"mode": "keyword_fallback"` to the response, which is better UX).
@@ -228,7 +249,7 @@ bookapi/
 - `discovery/llm.py`: a thin wrapper around the `anthropic` SDK. It sets the model (`ANTHROPIC_MODEL`, a small fast model like Haiku is plenty for reranking), `max_tokens`, a short timeout and limited retries. It's the only place that imports `anthropic`, so tests mock one thing.
 - `discovery/recommender.py`, step by step:
   1. **Taste profile:** the user's reviews with rating ≥4 → the average of those books' embeddings (optionally weighted by rating and recency). Also collect a few low-rated books as "disliked".
-  2. **Candidates:** about 30 nearest books to the taste vector, excluding books already reviewed, the user's own books (if they're an author) and books that aren't `available`.
+  2. **Candidates:** about 30 nearest books to the taste vector, excluding books already reviewed, the user's own books (if they're an author) and books that aren't `published`.
   3. **Cold start:** a user with no qualifying reviews gets `top-rated` books (with `"mode": "popular"`). Skip the Claude call entirely.
   4. **Rerank with Claude:** send the liked/disliked books (title, genres, rating, review snippet) and the candidates (id, title, author, genres, short description). Ask for structured output with a tool / JSON schema like `{"recommendations": [{"book_id": int, "reason": str}]}`, with up to 5 items and one-sentence reasons that refer to the user's liked books.
   5. **Validate:** parse the output with a DRF serializer. Drop any `book_id` that isn't in the candidate set (no hallucinated books) and remove duplicates. If fewer than 3 valid picks remain, fill up from the top vector candidates.
@@ -249,11 +270,12 @@ bookapi/
 - `tests/factories.py`: factory_boy factories for `UserFactory` (with an `author` trait), `AuthorProfileFactory`, `GenreFactory`, `BookFactory` (with a valid generated ISBN-13, a description and a fake embedding) and `ReviewFactory`. They are test-only: factory-boy is a dev dependency, and app code (including `seed_data`) never imports them. Generated users are named `user{n}`/`author{n}` with `@example.com` emails, so they never clash with seeded users, and they have unusable passwords.
 - `tests/conftest.py` fixtures: `api_client`, `user`, `author_user`, `admin_user`, `auth_client(user)` (use `force_authenticate` or a real JWT), `book`, `books_batch`, `fake_embeddings`, and `mock_claude` (patches `discovery.llm` to return a canned response; also has variants that raise a timeout or return invalid JSON).
 - Test suites (use `@pytest.mark.parametrize` heavily):
-  - **Validators/models:** ISBN checksum, future pub_date, price/rating constraints, `is_author`, `__str__`, `embedding_text()`.
+  - **Validators/models:** ISBN checksum, future pub_date, rating constraints, `Book.status` default and transitions, `visible_to()`, `is_author`, `__str__`, `embedding_text()`.
   - **Serializers:** each custom `validate_*` and `validate()` rule.
   - **Auth:** register (success, duplicate email with different case, weak password, mismatched passwords), token obtain/refresh, blacklist → refresh returns 401, `/me`.
+  - **Author applications:** create (anonymous → 401, reader → 201, already an author or already pending → 400, `status`/`user` in the body are ignored), someone else's application → 404, approve/reject by a non-admin → 403, approve creates and links exactly one profile, approve with an existing profile (already linked → 400), reject without a reason → 400, second review → 409, re-applying after a rejection → 201, an error during approval rolls everything back.
   - **Permissions matrix:** a parametrized table of role × endpoint × method → expected status (including `recommendations/` → 401 for anonymous).
-  - **Books CRUD + actions:** `set-status`, `top-rated`, `reviews` GET/POST, duplicate review → 409/400, self-review → 400.
+  - **Books CRUD + actions:** `set-status` (the book's author → 200, admin/reader/other author → 403, forbidden transition → 409, publishing without a genre → 400, PATCH ignores `status`), draft visibility (someone else's draft → 404 on detail and missing from the list), review on a draft/archived book → 400, `top-rated`, `reviews` GET/POST, duplicate review → 409/400, self-review → 400.
   - **Filtering/search/ordering/pagination:** each filter param, combined filters, invalid filter value → 400, `page_size` capped at 100, out-of-range page → 404 in the uniform format.
   - **Semantic search:** with hand-made vectors (e.g. book A = `[1,0,0…]`, book B = `[0,1,0…]`), the query closest to A ranks A first; filters combine with ranking; missing/too-short `q` → 400; books without an embedding are excluded; provider failure → 503 or keyword fallback; saving a book re-embeds only when the source text changed; `reembed_books` fills missing embeddings.
   - **Recommendations:** happy path with `mock_claude`; a hallucinated `book_id` is dropped and the list is filled up; already-reviewed and own books never appear; cold start → `popular` without calling Claude; timeout/invalid output → `similarity_fallback` with 200; the cache is hit on the second call and invalidated after a new review.
@@ -288,10 +310,10 @@ bookapi/
 ## Phase 13 — Stretch goals (optional, after production)
 - Move re-embedding and recommendation pre-computation to Celery tasks (with Redis as the broker), and add an email confirmation on registration.
 - Caching for `top-rated` (Redis).
-- Natural-language query parsing: let Claude turn "fantasy under 15 euros from the last 5 years" into `BookFilter` params plus a semantic `q`, validated by the filter set.
+- Natural-language query parsing: let Claude turn "well-rated fantasy from the last 5 years" into `BookFilter` params plus a semantic `q`, validated by the filter set.
 - Embed review summaries, so search can match on what readers say about a book.
 - Book cover `ImageField` with upload validation (size and type), stored in S3-compatible storage. Multimodal (image) embeddings for "covers like this one" are optional.
-- Shopping: `Cart`, `Order`, `OrderItem` models and a stock quantity. Use `transaction.atomic` + `select_for_update` for checkout.
+- Reading lists: `Shelf` (`want_to_read` / `reading` / `read`) per user and book, with a `UniqueConstraint`. Feeds recommendations with signals beyond reviews.
 - An offline evaluation script for search quality: a small set of queries with expected books, measuring recall@10 when you change the embedding model or `embedding_text()`.
 - Versioning (`URLPathVersioning`) with a v2 serializer change.
 
@@ -302,7 +324,7 @@ bookapi/
 2. Phase 10 setup (pytest, test settings, conftest) → start TDD from here on
 3. Phase 1 + 2 → models refined (incl. `description`), serializers and validation, with tests
 4. Phase 3 → viewsets, routes and actions, with tests
-5. Phase 4 + 5 → auth and permissions, with the permission-matrix tests
+5. Phase 4 + 4.5 + 5 → auth, author applications and permissions, with the permission-matrix tests
 6. Phase 6 → filter, search, order, paginate, with tests
 7. Phase 7 → error format and throttling, with tests
 8. Phase 8 → embeddings, `similar/`, then semantic search, with tests
@@ -316,12 +338,13 @@ bookapi/
 - `docker compose up` brings the API up on Postgres + pgvector and Redis, and `/api/docs/` loads.
 - Manual flow in Swagger or curl:
   1. Register, then get a token.
-  2. `GET /books/?genre=fantasy&price_max=20&search=ring&ordering=-avg_rating&page_size=5`
+  2. `GET /books/?genre=fantasy&published_after=1900-01-01&search=ring&ordering=-avg_rating&page_size=5`
   3. POST a review → 201. POST it again → 409 in the uniform format.
   4. PATCH someone else's review → 403. Request with no token → 401.
-  5. Admin `set-status` → 200. Logout (blacklist) → refreshing that token gives 401.
-  6. `GET /search/semantic/?q=a slow-burn romance set in Victorian London&price_max=25` → relevant books first, each with a `score`.
-  7. `GET /books/{id}/similar/` → books of a similar kind.
-  8. As a seeded user with clear tastes, `GET /recommendations/` → `mode: "llm"` with reasons that mention their liked books. Call it again → served from the cache. Post a new review → the next call is regenerated.
-  9. With `ANTHROPIC_API_KEY` removed, `GET /recommendations/` → still 200, `mode: "similarity_fallback"`.
+  5. A reader applies via `POST /author-applications/` → 201, an admin approves it → 200, and `/users/me/` now shows `is_author: true`.
+  6. An author creates a book (it's a `draft`, others get 404 on it), publishes it via `set-status` → 200; an admin's `set-status` → 403. Logout (blacklist) → refreshing that token gives 401.
+  7. `GET /search/semantic/?q=a slow-burn romance set in Victorian London&min_rating=3` → relevant books first, each with a `score`.
+  8. `GET /books/{id}/similar/` → books of a similar kind.
+  9. As a seeded user with clear tastes, `GET /recommendations/` → `mode: "llm"` with reasons that mention their liked books. Call it again → served from the cache. Post a new review → the next call is regenerated.
+  10. With `ANTHROPIC_API_KEY` removed, `GET /recommendations/` → still 200, `mode: "similarity_fallback"`.
 - CI passes on GitHub (no API keys needed), and the deployed URL answers `/api/v1/health/`.
