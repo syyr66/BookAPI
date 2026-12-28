@@ -271,6 +271,8 @@ class ReviewSerializer(serializers.ModelSerializer):
         else:
             reviewer = attrs['reviewer']
             target_book = attrs['target_book']
+            if target_book.status != Book.StatusChoices.PUBLISHED:
+                raise serializers.ValidationError("Only published books can be reviewed.")
 
         # Check reviewer isn't book's author
         if (

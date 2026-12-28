@@ -376,6 +376,21 @@ class TestReviewSerializer:
         assert not serializer.is_valid()
         assert serializer.errors["rating"] == ["Must be between 1 and 5."]
 
+    # --- book status validation ---
+
+    @pytest.mark.parametrize("status", [Book.StatusChoices.DRAFT, Book.StatusChoices.ARCHIVED])
+    def test_only_published_books_can_be_reviewed(self, reader, review_serializer, status):
+        serializer = review_serializer(reader, BookFactory(status=status))
+        assert not serializer.is_valid()
+        assert serializer.errors["non_field_errors"] == ["Only published books can be reviewed."]
+
+    def test_review_of_an_archived_book_can_still_be_edited(self, reader, review_serializer):
+        review = ReviewFactory(reviewer=reader)
+        Book.objects.filter(pk=review.target_book_id).update(status=Book.StatusChoices.ARCHIVED)
+        review.target_book.refresh_from_db()
+        serializer = review_serializer(reader, review.target_book, instance=review, partial=True, rating=5)
+        assert serializer.is_valid(), serializer.errors
+
     # --- own book ---
 
     def test_author_cannot_review_own_book(self, wells_user, wells, review_serializer):
