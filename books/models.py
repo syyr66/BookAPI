@@ -22,11 +22,30 @@ class BookQuerySet(models.QuerySet):
     def with_ratings(self):
         return self.annotate(avg_rating=Avg("reviews__rating"), reviews_count=Count("reviews", distinct=True))
 
+    def visible_to(self, user):
+        """Published and archived books plus user's own drafts. Staff see everything."""
+        if user.is_staff:
+            return self
+        
+        statuses = self.model.StatusChoices
+        visible = models.Q(status__in=(statuses.PUBLISHED, statuses.ARCHIVED))
+
+        if author_id := getattr(user, 'author_profile_id', None):
+            drafts = models.Q(author_id=author_id, status=statuses.DRAFT)
+            return self.filter(visible | drafts)
+        
+        return self.filter(visible)
+
     def with_author_and_genres(self, *, include_books_count=False):
         qs = self.with_ratings().prefetch_related("genres")
+        statuses = Book.StatusChoices
 
         if include_books_count:
-            authors = AuthorProfile.objects.annotate(books_count=Count("books"))
+            authors = AuthorProfile.objects.annotate(
+                books_count=Count("books", filter=models.Q(
+                    books__status__in=[statuses.PUBLISHED, statuses.ARCHIVED]
+                ))
+            )
 
             return qs.prefetch_related(
                 Prefetch("author", queryset=authors)

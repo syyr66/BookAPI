@@ -25,11 +25,12 @@ class BookViewSet(viewsets.ModelViewSet):
         return super().get_serializer_class()
 
     def get_queryset(self):
+        qs = Book.objects.visible_to(self.request.user)
         if self.action in ('list', 'retrieve'):
-            return Book.objects.with_author_and_genres(
+            return qs.with_author_and_genres(
                 include_books_count=self.action == 'retrieve'
             )
-        return Book.objects.all()
+        return qs
 
     @action(
             detail=True, 
@@ -58,5 +59,9 @@ class ReviewViewSet(
     mixins.RetrieveModelMixin,
     viewsets.GenericViewSet
 ):
-    queryset = Review.objects.all().select_related('reviewer')
+    queryset = Review.objects.all()
     serializer_class = ReviewSerializer
+
+    def get_queryset(self):
+        visible_books = Book.objects.visible_to(self.request.user)
+        return Review.objects.filter(target_book__in=visible_books).select_related('reviewer')

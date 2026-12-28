@@ -1,12 +1,18 @@
 from datetime import timedelta
 
 import pytest
+from django.contrib.auth.models import AnonymousUser
 from django.core.exceptions import ValidationError
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from books.models import Book
-from tests.factories import BookFactory, GenreFactory, ReviewFactory
+from tests.factories import (
+    BookFactory,
+    GenreFactory,
+    ReviewFactory,
+    UserFactory,
+)
 
 pytestmark = pytest.mark.django_db
 
@@ -86,3 +92,32 @@ def test_str():
 def test_reviews_are_newest_first():
     older, newer = ReviewFactory(), ReviewFactory()
     assert list(type(older).objects.all()) == [newer, older]
+
+
+@pytest.mark.parametrize(
+    ("viewer", "expected"),
+    [
+        ("anon",         {"published", "archived"}),
+        ("reader",       {"published", "archived"}),
+        ("other_author", {"published", "archived"}),
+        ("owner",        {"published", "archived", "owners_draft"}),
+        ("admin",        {"published", "archived", "owners_draft", "orphan_draft"}),
+    ],
+)
+def test_visible_to(viewer, expected):
+    owner = UserFactory(author=True)
+    books = {
+        "published": BookFactory(),
+        "archived": BookFactory(archived=True),
+        "owners_draft": BookFactory(draft=True, author=owner.author_profile),
+        "orphan_draft": BookFactory(draft=True, author=None),  # catches None == None
+    }
+    users = {
+        "anon": AnonymousUser(),
+        "reader": UserFactory(),
+        "other_author": UserFactory(author=True),
+        "owner": owner,
+        "admin": UserFactory(is_staff=True),
+    }
+    visible = Book.objects.visible_to(users[viewer])
+    assert {name for name, book in books.items() if book in visible} == expected
