@@ -57,6 +57,12 @@ class Book(models.Model):
 
     class Meta:
         ordering = ["-created_at", "id"]
+        constraints = [
+            models.CheckConstraint(
+                condition=models.Q(status__in=('draft', 'published', 'archived')),
+                name="check_book_status_is_valid_choice"
+            )
+        ]
 
     def __str__(self):
         author = self.author if self.author else "Unknown author"

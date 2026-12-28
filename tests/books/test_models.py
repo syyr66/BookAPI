@@ -33,6 +33,19 @@ def test_isbn_is_unique():
         BookFactory(isbn=book.isbn)
 
 
+@pytest.mark.parametrize("status", Book.StatusChoices.values)
+def test_every_status_choice_is_accepted_by_db(status):
+    BookFactory(status=status)
+
+
+@pytest.mark.parametrize("status", ["available", "", "PUBLISHED"])
+def test_unknown_status_is_rejected_by_db(status):
+    # .update() skips choices validation, so only the constraint stops it.
+    book = BookFactory()
+    with pytest.raises(IntegrityError), transaction.atomic():
+        Book.objects.filter(pk=book.pk).update(status=status)
+
+
 def test_model_validators_run_on_full_clean():
     book = BookFactory.build(
         author=None,
