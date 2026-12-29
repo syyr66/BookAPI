@@ -208,6 +208,65 @@ class BookWriteSerializer(serializers.ModelSerializer):
         return attrs
 
 
+class BookStatusSerializer(serializers.ModelSerializer):
+    # Allowed transitions map. Kernel of status state-machine
+    _ALLOWED = {
+        "draft": {"published"},
+        "published": {"archived"},
+        "archived": {"published"}
+    }
+
+    class Meta:
+        model = Book
+        fields = ('status',)
+        extra_kwargs = {
+            "status": {"required": True}
+        }
+
+    def validate(self, attrs):
+        if self.instance is None:
+            raise ValueError(
+                "Invalid use: BookStatusSerializers is for updates only."
+            )
+
+        if self.instance.status == attrs['status']:
+            # Status doesn't change. Simply return success response.
+            return attrs
+
+        options = sorted(self._ALLOWED[self.instance.status])
+
+        if attrs['status'] not in options:  # Status not in allowed transition map
+            if len(options) > 1:
+                options_error_msg =  ", ".join(option for option in options[:-1]) + f" or {options[-1]}"
+            else:
+                options_error_msg = options[0]
+
+            raise serializers.ValidationError({
+                "status": f"Invalid transition. Book status can be changed to {options_error_msg}"
+            })
+
+        errors = []
+
+        if attrs['status'] == Book.StatusChoices.PUBLISHED:
+            # Published books must have at least one genre assigned to them
+            if not self.instance.genres.exists():
+                errors.append(
+                    "Make sure that the book has at least one genre assigned to it " 
+                    "before switching to 'published'."
+                )
+
+            # Published books must not have empty description
+            if len(self.instance.description) == 0:
+                errors.append(
+                    "Try adding a description before switching to 'published'." 
+                )
+
+        if errors:
+            raise serializers.ValidationError({"status": errors})
+
+        return attrs
+
+
 class TargetBookDefault:
     requires_context = True
 

@@ -7,6 +7,7 @@ from .permissions import IsBookAuthorOrAdmin
 from .serializers import (
     BookDetailSerializer,
     BookListSerializer,
+    BookStatusSerializer,
     BookWriteSerializer,
     ReviewSerializer,
 )
@@ -52,6 +53,19 @@ class BookViewSet(viewsets.ModelViewSet):
         else:
             reviews = Review.objects.filter(target_book=book).select_related('reviewer')
             return Response(self.get_serializer(reviews, many=True).data)
+
+    @action(
+        detail=True, 
+        methods=['POST'],
+        serializer_class=BookStatusSerializer,
+        url_path="set-status"
+    )
+    def set_status(self, request, pk=None):
+        book = self.get_object()
+        serializer = self.get_serializer(instance=book, data=request.data)
+        serializer.is_valid(raise_exception=True)
+        serializer.save()
+        return Response(serializer.data)
 
 
 class ReviewViewSet(

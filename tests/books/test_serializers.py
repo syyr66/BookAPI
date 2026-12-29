@@ -9,6 +9,7 @@ from books.serializers import (
     DESCRIPTION_MIN_LENGTH,
     BookDetailSerializer,
     BookListSerializer,
+    BookStatusSerializer,
     BookWriteSerializer,
     GenreSerializer,
     ReviewSerializer,
@@ -325,6 +326,65 @@ class TestBookWriteSerializer:
         book = BookFactory(author=wells)
         errors = write(staff, context, {"pub_date": "1850-01-01"}, instance=book, partial=True).errors
         assert "non_field_errors" in errors
+
+
+class TestBookStatusSerializer:
+    @pytest.mark.parametrize(
+        ("current", "new"),
+        [("draft", "published"), ("published", "archived"), ("archived", "published")],
+    )
+    def test_allowed_transition_is_saved(self, scifi, current, new):
+        book = BookFactory(status=current, genres=[scifi])
+        serializer = BookStatusSerializer(book, data={"status": new})
+        assert serializer.is_valid(), serializer.errors
+
+        serializer.save()
+        book.refresh_from_db()
+
+        assert book.status == new
+
+    @pytest.mark.parametrize(
+        ("current", "new"),
+        [("draft", "archived"), ("published", "draft"), ("archived", "draft")],
+    )
+    def test_forbidden_transition_is_rejected(self, scifi, current, new):
+        book = BookFactory(status=current, genres=[scifi])
+        serializer = BookStatusSerializer(book, data={"status": new})
+        assert not serializer.is_valid()
+        assert "Invalid transition" in str(serializer.errors["status"])
+
+    @pytest.mark.parametrize("status", Book.StatusChoices.values)
+    def test_same_status_is_accepted(self, status):
+        # No genres: the publishing rule applies only when the status actually changes.
+        book = BookFactory(status=status)
+        serializer = BookStatusSerializer(book, data={"status": status})
+        assert serializer.is_valid(), serializer.errors
+
+    @pytest.mark.parametrize("current", ["draft", "archived"])
+    def test_book_without_genres_cannot_be_published(self, current):
+        serializer = BookStatusSerializer(BookFactory(status=current), data={"status": "published"})
+        assert not serializer.is_valid()
+        assert "genre" in str(serializer.errors["status"])
+
+    def test_book_without_description_cannot_be_published(self, scifi):
+        book = BookFactory(draft=True, description="", genres=[scifi])
+        serializer = BookStatusSerializer(book, data={"status": "published"})
+        assert not serializer.is_valid()
+        assert "description" in str(serializer.errors["status"])
+
+    def test_archiving_needs_no_genres_or_description(self):
+        serializer = BookStatusSerializer(BookFactory(description=""), data={"status": "archived"})
+        assert serializer.is_valid(), serializer.errors
+
+    @pytest.mark.parametrize(
+        "data",
+        [{}, {"status": ""}, {"status": None}, {"status": "available"}],
+        ids=["missing", "blank", "null", "unknown"],
+    )
+    def test_status_must_be_a_known_value(self, book, data):
+        serializer = BookStatusSerializer(book, data=data)
+        assert not serializer.is_valid()
+        assert set(serializer.errors) == {"status"}
 
 
 class TestReviewSerializer:

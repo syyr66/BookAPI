@@ -61,26 +61,34 @@ def ids(response):
         ("anon", "delete", "book-detail", 403),
         ("anon", "get", "book-reviews", 404),
         ("anon", "post", "book-reviews", 403),
+        ("anon", "post", "book-set-status", 403),
         ("reader", "get", "book-detail", 404),
         ("reader", "patch", "book-detail", 403),
         ("reader", "delete", "book-detail", 403),
         ("reader", "get", "book-reviews", 404),
         ("reader", "post", "book-reviews", 404),
+        ("reader", "post", "book-set-status", 403),
         # Another author passes has_permission(), so get_object() must not find the draft.
         ("other_author", "get", "book-detail", 404),
         ("other_author", "patch", "book-detail", 404),
         ("other_author", "delete", "book-detail", 404),
         ("other_author", "get", "book-reviews", 404),
         ("other_author", "post", "book-reviews", 404),
+        ("other_author", "post", "book-set-status", 404),
     ],
 )
 def test_someone_elses_draft_is_hidden(client_as, draft, role, method, url_name, expected_status):
-    data = REVIEW if url_name == "book-reviews" else {"title": "New title"}
+    data = {
+        "book-detail": {"title": "New title"},
+        "book-reviews": REVIEW,
+        "book-set-status": {"status": "published"},
+    }[url_name]
     response = getattr(client_as(role), method)(book_url(url_name, draft), data)
 
     assert response.status_code == expected_status
     draft.refresh_from_db()  # raises DoesNotExist if the draft was deleted
     assert draft.title == "Old title"
+    assert draft.status == Book.StatusChoices.DRAFT
     assert not Review.objects.exists()
 
 

@@ -196,3 +196,36 @@ def test_book_without_author_is_editable_only_by_admin(role, method, expected_st
     if expected_status == 403:
         book.refresh_from_db()
         assert book.title == "Old title"
+
+
+@pytest.mark.parametrize(
+    "role, expected_status, is_owner",
+    [
+        ("anon", 403, False),  # 401 when JWT auth backend is default
+        ("reader", 403, False),
+        ("author", 200, True),
+        ("author", 403, False),
+        ("admin", 200, False),
+    ],
+)
+def test_book_set_status_permissions(role, expected_status, is_owner, authenticated_client, target_book):
+    client, user = authenticated_client(role)
+    book = target_book(user, is_owner=is_owner)
+
+    response = client.post(reverse("books:book-set-status", args=[book.pk]), data={"status": "archived"})
+
+    assert response.status_code == expected_status
+    book.refresh_from_db()
+    assert book.status == ("archived" if expected_status == 200 else "published")
+
+
+@pytest.mark.parametrize("role, expected_status", [("reader", 403), ("author", 403), ("admin", 200)])
+def test_only_admin_sets_status_of_a_book_without_author(role, expected_status, authenticated_client):
+    client, _ = authenticated_client(role)
+    book = BookFactory(author=None)
+
+    response = client.post(reverse("books:book-set-status", args=[book.pk]), data={"status": "archived"})
+
+    assert response.status_code == expected_status
+    book.refresh_from_db()
+    assert book.status == ("archived" if expected_status == 200 else "published")

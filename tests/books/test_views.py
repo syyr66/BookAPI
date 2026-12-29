@@ -2,7 +2,7 @@ import pytest
 from django.urls import reverse
 
 from books.models import Book, Review
-from tests.factories import BookFactory, GenreFactory, ReviewFactory
+from tests.factories import BookFactory, GenreFactory, ReviewFactory, UserFactory
 from tests.payloads import book_payload_without
 
 pytestmark = pytest.mark.django_db
@@ -171,6 +171,42 @@ class TestBookViewSet:
     def test_reviews_of_a_missing_book_404(self, auth_client, method):
         path = reverse("books:book-reviews", kwargs={"pk": 10**9})
         assert getattr(auth_client, method)(path, REVIEW).status_code == 404
+
+    # --- set-status ---
+
+    def test_author_publishes_own_draft(self, api_client, author_user):
+        book = BookFactory(draft=True, author=author_user.author_profile, genres=[GenreFactory()])
+        api_client.force_authenticate(author_user)
+
+        response = api_client.post(reverse("books:book-set-status", args=[book.pk]), {"status": "published"})
+
+        assert response.status_code == 200
+        assert response.data == {"status": "published"}
+        book.refresh_from_db()
+        assert book.status == Book.StatusChoices.PUBLISHED
+
+    @pytest.mark.parametrize("is_staff", [False, True], ids=["author", "admin"])
+    @pytest.mark.parametrize(
+        "data",
+        [{"status": "archived"}, {"status": "published"}, {"status": "available"}, {}],
+        ids=["forbidden-transition", "no-genres", "unknown", "empty"],
+    )
+    def test_invalid_status_change_400(self, api_client, author_user, is_staff, data):
+        # The rules are the same for the author and the admin.
+        book = BookFactory(draft=True, author=author_user.author_profile)
+        api_client.force_authenticate(UserFactory(is_staff=True) if is_staff else author_user)
+
+        response = api_client.post(reverse("books:book-set-status", args=[book.pk]), data)
+
+        assert response.status_code == 400
+        assert set(response.data) == {"status"}
+        book.refresh_from_db()
+        assert book.status == Book.StatusChoices.DRAFT
+
+    def test_set_status_of_a_missing_book_404(self, api_client, author_user):
+        api_client.force_authenticate(author_user)
+        response = api_client.post(reverse("books:book-set-status", args=[10**9]), {"status": "published"})
+        assert response.status_code == 404
 
 
 class TestReviewViewSet:
